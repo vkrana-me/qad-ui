@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { AgentResponder, AgentTable } from "@/lib/agent-runtime"
+import type { ProcurementRequest } from "@/lib/procurement"
 
 export type ToolStep = { id: string; label: string; done: boolean }
 
 export type ChatMessage =
-  | { id: string; role: "user"; text: string }
+  | { id: string; role: "user"; text: string; attachments?: string[] }
   | {
       id: string
       role: "agent"
       text: string
       steps: ToolStep[]
       tables: AgentTable[]
+      /** Request snapshots (absent in chats saved before cards existed) */
+      requests?: ProcurementRequest[]
       suggestions: string[]
       status: "streaming" | "done" | "stopped" | "error"
     }
@@ -51,16 +54,16 @@ export function useAgentChat(
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const send = useCallback(
-    async (raw: string) => {
-      const text = raw.trim()
+    async (raw: string, attachments: string[] = []) => {
+      const text = raw.trim() || (attachments.length ? "Read the attached document" : "")
       if (!text || busy || !responder) return
 
       const history = messages.map((m) => ({ role: m.role, text: m.text }))
       const agentId = uid()
       setMessages((prev) => [
         ...prev,
-        { id: uid(), role: "user", text },
-        { id: agentId, role: "agent", text: "", steps: [], tables: [], suggestions: [], status: "streaming" },
+        { id: uid(), role: "user", text, ...(attachments.length && { attachments }) },
+        { id: agentId, role: "agent", text: "", steps: [], tables: [], requests: [], suggestions: [], status: "streaming" },
       ])
       setBusy(true)
 
@@ -72,7 +75,7 @@ export function useAgentChat(
       const controller = new AbortController()
       abortRef.current = controller
       try {
-        for await (const ev of responder(text, history, controller.signal)) {
+        for await (const ev of responder({ text, attachments }, history, controller.signal)) {
           switch (ev.type) {
             case "step":
               patch((m) => ({ ...m, steps: [...m.steps, { id: ev.id, label: ev.label, done: false }] }))
@@ -85,6 +88,9 @@ export function useAgentChat(
               break
             case "table":
               patch((m) => ({ ...m, tables: [...m.tables, ev.table] }))
+              break
+            case "request":
+              patch((m) => ({ ...m, requests: [...(m.requests ?? []), ev.request] }))
               break
             case "suggestions":
               patch((m) => ({ ...m, suggestions: ev.items }))

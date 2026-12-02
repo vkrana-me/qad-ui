@@ -2,9 +2,11 @@
  * Agent runtime contract.
  *
  * The chat UI consumes an async stream of AgentEvents. Today a scripted mock
- * implements it (see agents/p2p-mock.ts); to go live, write a responder that
+ * implements it (see agents/procurement); to go live, write a responder that
  * calls your backend (SSE / fetch stream) and yields the same events.
  */
+
+import type { ProcurementRequest } from "@/lib/procurement"
 
 export type AgentTable = {
   caption?: string
@@ -21,13 +23,18 @@ export type AgentEvent =
   | { type: "text"; delta: string }
   /** Structured result shown as a table */
   | { type: "table"; table: AgentTable }
+  /** Snapshot of a procurement request, rendered as an interactive card */
+  | { type: "request"; request: ProcurementRequest }
   /** Follow-up prompts offered to the user */
   | { type: "suggestions"; items: string[] }
 
 export type ChatTurn = { role: "user" | "agent"; text: string }
 
+/** What the user sent: message text plus names of attached documents. */
+export type AgentInput = { text: string; attachments: string[] }
+
 export type AgentResponder = (
-  input: string,
+  input: AgentInput,
   history: ChatTurn[],
   signal: AbortSignal
 ) => AsyncIterable<AgentEvent>

@@ -38,7 +38,7 @@ export function ChatView({
       onStop={stop}
       busy={busy}
       autoFocus={autoFocus}
-      placeholder="How can I help you today?"
+      placeholder="What do you need to buy?"
     />
   )
 
@@ -52,18 +52,18 @@ export function ChatView({
             <h1 className="text-h4 font-normal">{greeting()}</h1>
           </div>
           <p className="mt-2 text-center text-body-md text-muted-foreground">
-            Ask me to raise POs, chase orders, match invoices or plan payments.
+            Raise a purchase request from a quote, contract or SOW, or just describe what you need. I’ll code it, check budget and policy, and route it.
           </p>
           <div className="mt-8">{composer(true)}</div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {agent.starterPrompts.map((p) => (
               <button
-                key={p}
+                key={p.text}
                 type="button"
-                onClick={() => send(p)}
+                onClick={() => send(p.text, p.attachments)}
                 className="rounded-lg border bg-card px-3 py-1.5 text-body-sm text-foreground/80 transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
               >
-                {p}
+                {p.text}
               </button>
             ))}
           </div>
@@ -82,11 +82,16 @@ export function ChatView({
         role="log"
         aria-live="polite"
         aria-relevant="additions"
-        className="flex-1 overflow-y-auto"
+        className="relative flex-1 overflow-y-auto"
       >
         <div className="mx-auto w-full max-w-3xl space-y-8 px-4 py-8">
           {messages.map((m) => (
-            <ChatMessage key={m.id} message={m} />
+            <ChatMessage
+              key={m.id}
+              message={m}
+              interactive={!busy && m === last}
+              onAction={(t) => send(t)}
+            />
           ))}
           {followUps.length > 0 && (
             <div className="flex flex-wrap gap-2" aria-label="Suggested follow-ups">

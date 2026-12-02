@@ -1,5 +1,7 @@
 import { type LucideIcon, ShoppingCart } from "lucide-react"
 
+import { SAMPLE_QUOTE } from "@/agents/procurement/responder"
+
 export const agentCategories = [
   "Procurement",
   "Finance",
@@ -30,7 +32,7 @@ export type Agent = {
   /** QAD modules / systems it works with */
   integrations: string[]
   /** Suggested first messages shown in an empty chat */
-  starterPrompts: string[]
+  starterPrompts: { text: string; attachments?: string[] }[]
 }
 
 /**
@@ -39,37 +41,32 @@ export type Agent = {
  */
 export const agents: Agent[] = [
   {
-    slug: "p2p",
-    name: "Procure-to-Pay Agent",
-    code: "P2P",
+    slug: "procurement",
+    name: "Procurement Agent",
+    code: "Procurement",
     category: "Procurement",
-    status: "Live",
+    status: "Beta",
     icon: ShoppingCart,
     summary:
-      "Runs the full purchase cycle — requisition to PO, receipt, three-way match and payment.",
+      "One front door for procurement requests inside Coupa — from quote to signed contract and PO.",
     description:
-      "The P2P agent turns approved requisitions into purchase orders, tracks supplier confirmations and goods receipts, performs three-way matching against invoices, and queues clean invoices for payment. Exceptions are routed to the right buyer with context attached.",
+      "Describe what you need or attach a quote, contract or SOW. The agent fills in the request, recommends GL, department, product group and legal entity, checks the supplier, budget and purchasing policy, and routes it through QAD's approval matrix. Procurement verifies commercial terms with an AI pre-screen; only contracts that need legal judgment reach Legal, ready to review.",
     capabilities: [
-      "Convert requisitions to purchase orders using preferred suppliers and contract pricing",
-      "Chase supplier order confirmations and delivery dates",
-      "Three-way match PO, receipt and invoice with tolerance rules",
-      "Route price, quantity and tax exceptions to owners",
-      "Schedule payments to capture early-payment discounts",
+      "Fill the intake form from quotes, contracts, SOWs and prior spend",
+      "Recommend GL account, department, product group and legal entity",
+      "Check supplier status, available budget and purchasing policy before submission",
+      "Route approvals by department, product group and amount (Delegation of Authority)",
+      "Pre-screen contracts against QAD-preferred terms; send only legal issues to Legal (GC AI)",
+      "Send for DocuSign signature, then create the contract, requisition and PO in Coupa",
+      "Park requests waiting on a vendor, requestor or budget owner, with SLAs and a full audit trail",
     ],
-    workflow: [
-      "Requisition approved",
-      "PO created and sent to supplier",
-      "Supplier confirmation tracked",
-      "Goods receipt recorded",
-      "Invoice captured and matched",
-      "Payment scheduled",
-    ],
-    integrations: ["Purchasing", "Supplier Management", "Inventory", "Financials"],
+    workflow: ["Intake", "Approval", "Contract review", "Signature", "Requisition & PO"],
+    integrations: ["Coupa", "GC AI", "DocuSign"],
     starterPrompts: [
-      "Create a PO for REQ-1042",
-      "Show invoices with match exceptions",
-      "What's the status of PO-4518?",
-      "Which payments can capture early-pay discounts?",
+      { text: "Raise a request from the sample quote", attachments: [SAMPLE_QUOTE] },
+      { text: "I need 5 laptops for new engineers" },
+      { text: "Show my requests" },
+      { text: "Who needs to approve a $120k purchase?" },
     ],
   },
 ]

@@ -18,6 +18,8 @@ export default function App() {
         </Route>
         {/* Agent workspace: full-screen chat app, no site nav */}
         <Route path="agents" element={<Navigate to={`/agents/${agents[0].slug}`} replace />} />
+        {/* Old P2P link → Procurement Agent */}
+        <Route path="agents/p2p" element={<Navigate to="/agents/procurement" replace />} />
         <Route path="agents/:slug" element={<AgentChatPage />} />
       </Routes>
       <Toaster position="bottom-right" />

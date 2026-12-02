@@ -30,25 +30,37 @@ const mobile = { width: 375, height: 812 }
 const scenarios = [
   { name: "Home", path: "/" },
   { name: "Home · mobile", path: "/", viewport: mobile },
-  { name: "Agent chat · empty", path: "/agents/p2p" },
+  { name: "Agent chat · empty", path: "/agents/procurement" },
   {
     name: "Agent chat · conversation",
-    path: "/agents/p2p",
+    path: "/agents/procurement",
     setup: async (page) => {
-      await page.getByRole("button", { name: "Show invoices with match exceptions" }).click()
-      await page.getByRole("button", { name: /Approve the price variance/ }).waitFor({ timeout: 20_000 })
+      await page.getByRole("button", { name: "Raise a request from the sample quote" }).click()
+      await page.getByRole("button", { name: "Submit for approval" }).first().waitFor({ timeout: 20_000 })
+    },
+  },
+  {
+    name: "Agent chat · contract review",
+    path: "/agents/procurement",
+    setup: async (page) => {
+      const chip = (name) => page.getByRole("button", { name, exact: true }).last()
+      await chip("Raise a request from the sample quote").click()
+      await chip("Submit for approval").click({ timeout: 20_000 })
+      await chip("Simulate approvals").click({ timeout: 20_000 })
+      await chip("Send to Legal").waitFor({ timeout: 20_000 })
+      await page.locator("details summary").last().click()
     },
   },
   {
     name: "Agent chat · collapsed sidebar",
-    path: "/agents/p2p",
+    path: "/agents/procurement",
     setup: async (page) => {
       await page.getByRole("button", { name: "Collapse sidebar" }).click()
     },
   },
   {
     name: "Agent chat · mobile drawer",
-    path: "/agents/p2p",
+    path: "/agents/procurement",
     viewport: mobile,
     setup: async (page) => {
       await page.getByRole("button", { name: "Open chats" }).click()

@@ -8,7 +8,7 @@ const agent = agents[0]
 
 const links = [
   { to: "/", label: "Home" },
-  { to: `/agents/${agent.slug}`, label: `${agent.code} Agent` },
+  { to: `/agents/${agent.slug}`, label: agent.name },
 ]
 
 /** Floating dark glass nav bar — mirrors qad.com. */

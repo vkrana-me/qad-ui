@@ -1,21 +1,37 @@
-import { Check, Loader2 } from "lucide-react"
+import { Check, FileText, Loader2 } from "lucide-react"
 
 import { DataTable } from "@/components/chat/data-table"
+import { RequestCard } from "@/components/chat/request-card"
 import { RichText } from "@/components/chat/rich-text"
 import type { ChatMessage as Message } from "@/hooks/use-agent-chat"
 import { cn } from "@/lib/utils"
 
 /** Claude-style message: user in a muted bubble, agent as plain text (no bubble). */
-export function ChatMessage({ message }: { message: Message }) {
+export function ChatMessage({
+  message,
+  interactive = false,
+  onAction,
+}: {
+  message: Message
+  /** Latest agent reply: its request card accepts input */
+  interactive?: boolean
+  onAction: (text: string) => void
+}) {
   if (message.role === "user") {
     return (
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-2">
+        {message.attachments?.map((a) => (
+          <p key={a} className="flex items-center gap-2 rounded-xl border bg-card px-3 py-2 text-body-sm">
+            <FileText className="size-4 text-primary" aria-hidden="true" /> {a}
+          </p>
+        ))}
         <div className="max-w-[80%] rounded-2xl bg-muted px-4 py-2.5 text-body-md whitespace-pre-wrap">
           {message.text}
         </div>
       </div>
     )
   }
+  const requests = message.requests ?? []
 
   const thinking =
     message.status === "streaming" &&
@@ -57,6 +73,15 @@ export function ChatMessage({ message }: { message: Message }) {
             <RichText text={message.text} />
           </div>
         )}
+
+        {requests.map((r, i) => (
+          <RequestCard
+            key={`${r.id}-${i}`}
+            request={r}
+            interactive={interactive && i === requests.length - 1}
+            onAction={onAction}
+          />
+        ))}
 
         {message.tables.map((t, i) => (
           <DataTable key={i} table={t} />
