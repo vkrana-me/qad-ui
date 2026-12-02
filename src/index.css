@@ -1,0 +1,329 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource/geist-mono/400.css";
+@import "@fontsource/geist-mono/500.css";
+
+/* `.inverse` = fixed dark palette for QAD brand surfaces (hero gradients, nav).
+   Not a theme: the site is light-only. shadcn's `dark:` utilities apply inside it. */
+@custom-variant dark (&:is(.inverse *));
+
+/*
+ * QAD brand palette — sourced from qad.com design tokens.
+ * Use directly as utilities: bg-qad-red, text-qad-black, border-qad-grey-light, etc.
+ */
+@theme {
+  --color-qad-red: #f82408;       /* brand red */
+  --color-qad-red-100: #ff8661;   /* coral */
+  --color-qad-red-200: #e41000;   /* deep red (AA on white) */
+  --color-qad-red-300: #95002d;   /* burgundy */
+  --color-qad-blue: #2d40ee;
+  --color-qad-blue-60: #2e9aff;
+  --color-qad-blue-20: #9cf3ff;
+  --color-qad-black: #0f1011;
+  --color-qad-white: #fbfbff;
+  --color-qad-grey-dark: #2e3944;
+  --color-qad-grey-mid: #4d5c6a;
+  --color-qad-grey-light: #dbe0e9;
+  --color-qad-grey-lighter: #f2f3fb;
+  --color-qad-surface: #212629;   /* dark cards */
+  --color-qad-surface-2: #222830; /* form panels */
+  --color-qad-field: #6c6c6c;     /* field borders on dark */
+  --color-qad-orange: #ff1a03;    /* gradient mid */
+  --color-qad-salmon: #ff7061;    /* gradient end */
+  --color-qad-glass: #293034;     /* nav bar, use at /30 + blur */
+}
+
+/* ==========================================================================
+ * TYPOGRAPHY — single source of truth, mirrors qad.com's type system.
+ * Sizes live in --fs-* vars (responsive below); Tailwind utilities map to them:
+ *   text-h1 … text-h6        headings (500 weight, QAD line-heights/tracking)
+ *   text-body-xl/lg/md/sm    body copy
+ *   text-label               Geist Mono uppercase (buttons, eyebrows, nav CTAs)
+ * Never use raw text-[Npx]/text-4xl etc. in pages — pick a token.
+ * ========================================================================== */
+@theme inline {
+  --text-h1: var(--fs-h1);
+  --text-h1--line-height: 1.18;
+  --text-h1--letter-spacing: -0.02em;
+  --text-h1--font-weight: 500;
+  --text-h2: var(--fs-h2);
+  --text-h2--line-height: 1.2;
+  --text-h2--letter-spacing: -0.02em;
+  --text-h2--font-weight: 500;
+  --text-h3: var(--fs-h3);
+  --text-h3--line-height: 1.1667;
+  --text-h3--letter-spacing: -0.01em;
+  --text-h3--font-weight: 500;
+  --text-h4: var(--fs-h4);
+  --text-h4--line-height: 1.3333;
+  --text-h4--letter-spacing: 0em;
+  --text-h4--font-weight: 500;
+  --text-h5: var(--fs-h5);
+  --text-h5--line-height: 1.3333;
+  --text-h5--letter-spacing: 0em;
+  --text-h5--font-weight: 500;
+  --text-h6: var(--fs-h6);
+  --text-h6--line-height: 1.4545;
+  --text-h6--letter-spacing: 0em;
+  --text-h6--font-weight: 500;
+
+  --text-body-xl: var(--fs-body-xl);
+  --text-body-xl--line-height: 1.5;
+  --text-body-lg: var(--fs-body-lg);
+  --text-body-lg--line-height: 1.5556;
+  --text-body-md: var(--fs-body-md);
+  --text-body-md--line-height: 1.5;
+  --text-body-sm: var(--fs-body-sm);
+  --text-body-sm--line-height: 1.6;
+
+  --text-label: 0.875rem;
+  --text-label--line-height: 1.14;
+  --text-label--letter-spacing: 0.02em;
+  --text-label--font-weight: 500;
+
+  /* Nav / menu links */
+  --text-nav: 1rem;
+  --text-nav--line-height: 1.2;
+  --text-nav--font-weight: 400;
+
+  /* Remap Tailwind's default scale onto QAD tokens so shadcn components
+     (text-sm, text-base, …) follow the same system automatically. */
+  --text-sm: var(--fs-body-sm);
+  --text-sm--line-height: 1.6;
+  --text-base: var(--fs-body-md);
+  --text-base--line-height: 1.5;
+  --text-lg: var(--fs-body-lg);
+  --text-lg--line-height: 1.5556;
+  --text-xl: var(--fs-body-xl);
+  --text-xl--line-height: 1.5;
+  --text-2xl: var(--fs-h5);
+  --text-2xl--line-height: 1.3333;
+}
+
+/* Desktop scale (px values at 16px root) */
+:root {
+  --fs-h1: 4.5rem;     /* 72 */
+  --fs-h2: 3.75rem;    /* 60 */
+  --fs-h3: 3rem;       /* 48 */
+  --fs-h4: 2rem;       /* 32 */
+  --fs-h5: 1.5rem;     /* 24 */
+  --fs-h6: 1.375rem;   /* 22 */
+  --fs-body-xl: 1.25rem;  /* 20 */
+  --fs-body-lg: 1.125rem; /* 18 */
+  --fs-body-md: 1rem;     /* 16 */
+  --fs-body-sm: 0.875rem; /* 14 */
+}
+
+/* Tablet */
+@media (max-width: 991px) {
+  :root {
+    --fs-h1: 3.5rem;   /* 56 */
+    --fs-h2: 3rem;     /* 48 */
+    --fs-h3: 2.5rem;   /* 40 */
+    --fs-h4: 1.75rem;  /* 28 */
+    --fs-h5: 1.375rem; /* 22 */
+    --fs-h6: 1.125rem; /* 18 */
+    --fs-body-xl: 1rem;
+    --fs-body-lg: 1rem;
+  }
+}
+
+/* Mobile */
+@media (max-width: 767px) {
+  :root {
+    --fs-h1: 2.5rem;   /* 40 */
+    --fs-h2: 2.5rem;   /* 40 */
+    --fs-h3: 2rem;     /* 32 */
+    --fs-h4: 1.5rem;   /* 24 */
+    --fs-h5: 1.25rem;  /* 20 */
+    --fs-h6: 1rem;     /* 16 */
+    --fs-body-md: 0.875rem;
+    --fs-body-sm: 0.75rem;
+  }
+}
+
+/* Fluid root size — whole UI scales with viewport, exactly like qad.com */
+html { font-size: 1rem; }
+@media (max-width: 1710px) { html { font-size: calc(0.702712rem + 0.278164vw); } }
+@media (max-width: 991px)  { html { font-size: calc(0.758057rem + 0.390625vw); } }
+@media (max-width: 479px)  { html { font-size: 1rem; } }
+
+@theme inline {
+  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  /* QAD radius scale (qad.com: 4 / 8 / 16 / 24px) */
+  --radius-sm: 0.25rem;
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: 1rem;
+  --radius-2xl: 1.5rem;
+  --radius-3xl: 1.5rem;
+  --radius-4xl: 1.5rem;
+}
+
+/* Light theme */
+:root {
+  --radius: 0.5rem;
+  --background: #fbfbff;
+  --foreground: #0f1011;
+  --card: #ffffff;
+  --card-foreground: #0f1011;
+  --popover: #ffffff;
+  --popover-foreground: #0f1011;
+  --primary: #e41000; /* QAD red-200: 4.7:1 on white (AA). #f82408 is 3.9:1 */
+  --primary-foreground: #fbfbff;
+  --secondary: #f2f3fb;
+  --secondary-foreground: #0f1011;
+  --muted: #f2f3fb;
+  --muted-foreground: #4d5c6a;
+  --accent: #f2f3fb;
+  --accent-foreground: #0f1011;
+  --destructive: #95002d;
+  --border: #dbe0e9;
+  --input: #dbe0e9;
+  --ring: #f82408;
+  --chart-1: #f82408;
+  --chart-2: #2d40ee;
+  --chart-3: #ff8661;
+  --chart-4: #2e9aff;
+  --chart-5: #95002d;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f1011;
+  --sidebar-primary: #f82408;
+  --sidebar-primary-foreground: #fbfbff;
+  --sidebar-accent: #dbe0e9;
+  --sidebar-accent-foreground: #0f1011;
+  --sidebar-border: #dbe0e9;
+  --sidebar-ring: #f82408;
+}
+
+/* Inverse palette for brand dark sections (see @custom-variant above) */
+.inverse {
+  --background: #0f1011;
+  --foreground: #fbfbff;
+  --card: #212629;
+  --card-foreground: #fbfbff;
+  --popover: #212629;
+  --popover-foreground: #fbfbff;
+  --primary: #f82408;
+  --primary-foreground: #fbfbff;
+  --secondary: #2e3944;
+  --secondary-foreground: #fbfbff;
+  --muted: #2e3944;
+  --muted-foreground: #fbfbff99;
+  --accent: #2e3944;
+  --accent-foreground: #fbfbff;
+  --destructive: #ff8661;
+  --border: #fbfbff33;
+  --input: #fbfbff33;
+  --ring: #f82408;
+  --chart-1: #f82408;
+  --chart-2: #2e9aff;
+  --chart-3: #ff8661;
+  --chart-4: #9cf3ff;
+  --chart-5: #e41000;
+  --sidebar: #0f1011;
+  --sidebar-foreground: #fbfbff;
+  --sidebar-primary: #f82408;
+  --sidebar-primary-foreground: #fbfbff;
+  --sidebar-accent: #2e3944;
+  --sidebar-accent-foreground: #fbfbff;
+  --sidebar-border: #fbfbff33;
+  --sidebar-ring: #f82408;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+  }
+  body {
+    @apply bg-background text-body-md text-foreground;
+  }
+  /* Bare headings get QAD defaults; override with text-h* when the visual
+     level differs from the semantic level. */
+  h1, h2, h3, h4, h5, h6 { @apply font-heading; }
+  h1 { @apply text-h1; }
+  h2 { @apply text-h2; }
+  h3 { @apply text-h3; }
+  h4 { @apply text-h4; }
+  h5 { @apply text-h5; }
+  h6 { @apply text-h6; }
+}
+
+@utility qad-hero-gradient {
+  background:
+    linear-gradient(transparent, #0f1011),
+    linear-gradient(299deg, #ff7061, #ff1a03 52%, #2e3944);
+}
+
+/* Interior page hero — agents, 404 (qad.com interior gradient) */
+@utility qad-page-gradient {
+  background-image: linear-gradient(137deg, #2e3944, #ff1a03 52%, #ff7061);
+}
+
+/* Page container — matches qad.com: max 80rem, 2rem gutters (1rem ≤479px). */
+@utility qad-container {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: 2rem;
+  @media (max-width: 479px) {
+    padding-inline: 1rem;
+  }
+}
+
+/* Nav wrapper — qad.com nav: max 88rem, 2rem gutters, bar sits 1rem from top. */
+@utility qad-nav {
+  padding-top: 1rem;
+  padding-inline: 2rem;
+  @media (max-width: 479px) {
+    padding-inline: 1rem;
+  }
+}
+
+/* QAD mono label: buttons, eyebrows, nav CTA (Geist Mono 14px caps) */
+@utility qad-label {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--text-label--letter-spacing);
+  font-weight: var(--text-label--font-weight);
+}

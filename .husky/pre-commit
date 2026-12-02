@@ -1,0 +1,4 @@
+# Block commits that introduce accessibility problems.
+# Static jsx-a11y lint + axe scan (WCAG 2.2 AA) of every screen in headless Chromium.
+# Skip in an emergency with: git commit --no-verify
+npm run a11y
