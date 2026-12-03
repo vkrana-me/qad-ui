@@ -1,4 +1,4 @@
-import { House, PanelLeftClose, PanelLeftOpen, Plus, Trash2, X } from "lucide-react"
+import { ClipboardList, House, PanelLeftClose, PanelLeftOpen, Plus, Trash2, X } from "lucide-react"
 import { Link } from "react-router"
 
 import { AgentStatusBadge } from "@/components/agents/agent-status-badge"
@@ -13,6 +13,8 @@ type Props = {
   activeId: string
   onSelect: (id: string) => void
   onNewChat: () => void
+  /** Open a blank intake form */
+  onNewRequest: () => void
   onDelete: (id: string) => void
   collapsed?: boolean
   onToggleCollapse?: () => void
@@ -27,6 +29,7 @@ export function ChatSidebar({
   activeId,
   onSelect,
   onNewChat,
+  onNewRequest,
   onDelete,
   collapsed = false,
   onToggleCollapse,
@@ -42,6 +45,9 @@ export function ChatSidebar({
         </Button>
         <Button size="icon" onClick={onNewChat} aria-label="New chat" className="rounded-full">
           <Plus />
+        </Button>
+        <Button variant="ghost" size="icon" onClick={onNewRequest} aria-label="New request form">
+          <ClipboardList />
         </Button>
         <div className="flex-1" />
         <Button variant="ghost" size="icon" nativeButton={false} render={<Link to="/" />} aria-label="Back to home">
@@ -81,6 +87,16 @@ export function ChatSidebar({
             <Plus className="size-4" />
           </span>
           New chat
+        </button>
+        <button
+          type="button"
+          onClick={onNewRequest}
+          className="mt-0.5 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-body-md transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <span className="flex size-7 items-center justify-center rounded-full border bg-card text-primary">
+            <ClipboardList className="size-4" />
+          </span>
+          New request
         </button>
       </div>
 

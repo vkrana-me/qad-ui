@@ -61,7 +61,11 @@ export function useConversations(slug: string) {
     })
   }, [])
 
-  const newChat = useCallback(() => setActiveId(uid()), [])
+  const newChat = useCallback(() => {
+    const id = uid()
+    setActiveId(id)
+    return id
+  }, [])
 
   const remove = useCallback(
     (id: string) => {

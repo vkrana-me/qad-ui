@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { AgentResponder, AgentTable } from "@/lib/agent-runtime"
-import type { ProcurementRequest } from "@/lib/procurement"
+import type { IntakePrefill, IntakeSubmission, ProcurementRequest } from "@/lib/procurement"
 
 export type ToolStep = { id: string; label: string; done: boolean }
 
@@ -15,6 +15,8 @@ export type ChatMessage =
       tables: AgentTable[]
       /** Request snapshots (absent in chats saved before cards existed) */
       requests?: ProcurementRequest[]
+      /** Pre-filled intake forms offered for review */
+      forms?: IntakePrefill[]
       suggestions: string[]
       status: "streaming" | "done" | "stopped" | "error"
     }
@@ -28,20 +30,24 @@ type Options = {
   initialMessages?: ChatMessage[]
   /** Called whenever the transcript changes, for persistence */
   onChange?: (messages: ChatMessage[]) => void
+  /** Called live (not on resume) when the agent offers a pre-filled form */
+  onForm?: (form: IntakePrefill) => void
 }
 
 export function useAgentChat(
   responder: AgentResponder | undefined,
-  { initialMessages = [], onChange }: Options = {}
+  { initialMessages = [], onChange, onForm }: Options = {}
 ) {
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages)
   const [busy, setBusy] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const onChangeRef = useRef(onChange)
+  const onFormRef = useRef(onForm)
 
   useEffect(() => {
     onChangeRef.current = onChange
-  }, [onChange])
+    onFormRef.current = onForm
+  }, [onChange, onForm])
 
   // Report transcript changes — not the initial/resumed state, so opening an
   // old chat doesn't re-save it (and bump it to the top of recents).
@@ -54,7 +60,7 @@ export function useAgentChat(
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const send = useCallback(
-    async (raw: string, attachments: string[] = []) => {
+    async (raw: string, attachments: string[] = [], form?: IntakeSubmission) => {
       const text = raw.trim() || (attachments.length ? "Read the attached document" : "")
       if (!text || busy || !responder) return
 
@@ -75,7 +81,7 @@ export function useAgentChat(
       const controller = new AbortController()
       abortRef.current = controller
       try {
-        for await (const ev of responder({ text, attachments }, history, controller.signal)) {
+        for await (const ev of responder({ text, attachments, form }, history, controller.signal)) {
           switch (ev.type) {
             case "step":
               patch((m) => ({ ...m, steps: [...m.steps, { id: ev.id, label: ev.label, done: false }] }))
@@ -91,6 +97,10 @@ export function useAgentChat(
               break
             case "request":
               patch((m) => ({ ...m, requests: [...(m.requests ?? []), ev.request] }))
+              break
+            case "form":
+              patch((m) => ({ ...m, forms: [...(m.forms ?? []), ev.form] }))
+              onFormRef.current?.(ev.form)
               break
             case "suggestions":
               patch((m) => ({ ...m, suggestions: ev.items }))

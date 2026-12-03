@@ -13,7 +13,7 @@ export type RequestStatus =
   | "Parked"
 
 /** Where a field value came from — shown so users can trust AI-filled data. */
-export type FieldSource = "document" | "history" | "user" | "policy"
+export type FieldSource = "document" | "history" | "user" | "policy" | "agent"
 
 export type RequestField = {
   key: string
@@ -60,6 +60,8 @@ export type ProcurementRequest = {
   /** Records created in Coupa */
   outputs: { label: string; id: string }[]
   audit: AuditEntry[]
+  /** The form behind this request, so it can be reopened for editing */
+  intake?: Omit<IntakeSubmission, "submit" | "requestId">
 }
 
 export const usd = (n: number) =>
@@ -70,4 +72,70 @@ export const sourceLabel: Record<FieldSource, string> = {
   history: "Prior spend",
   user: "You",
   policy: "Policy",
+  agent: "Drafted",
 }
+
+/* ------------------------------------------------------------------ */
+/* Intake form                                                         */
+/* ------------------------------------------------------------------ */
+
+export type IntakeValues = {
+  title: string
+  requestType: string
+  supplier: string
+  description: string
+  amount: string
+  currency: string
+  startDate: string
+  endDate: string
+  legalEntity: string
+  department: string
+  productGroup: string
+  glAccount: string
+  costCenter: string
+  sourcing: string
+  justification: string
+}
+
+export type IntakeKey = keyof IntakeValues
+
+/** Values the agent proposes for the form, with where each one came from. */
+export type IntakePrefill = {
+  values: Partial<IntakeValues>
+  sources: Partial<Record<IntakeKey, FieldSource>>
+  notes: Partial<Record<IntakeKey, string>>
+  documents: string[]
+  /** Set when the form edits an existing request */
+  requestId?: string
+}
+
+/** A completed form sent to the agent. */
+export type IntakeSubmission = {
+  values: IntakeValues
+  sources: Partial<Record<IntakeKey, FieldSource>>
+  notes: Partial<Record<IntakeKey, string>>
+  documents: string[]
+  requestId?: string
+  /** false = save as draft */
+  submit: boolean
+}
+
+export const emptyIntake: IntakeValues = {
+  title: "",
+  requestType: "",
+  supplier: "",
+  description: "",
+  amount: "",
+  currency: "USD",
+  startDate: "",
+  endDate: "",
+  legalEntity: "",
+  department: "",
+  productGroup: "",
+  glAccount: "",
+  costCenter: "",
+  sourcing: "",
+  justification: "",
+}
+
+export const parseAmount = (s: string) => Number(s.replace(/[^\d.]/g, "")) || 0

@@ -6,7 +6,7 @@
  * calls your backend (SSE / fetch stream) and yields the same events.
  */
 
-import type { ProcurementRequest } from "@/lib/procurement"
+import type { IntakePrefill, IntakeSubmission, ProcurementRequest } from "@/lib/procurement"
 
 export type AgentTable = {
   caption?: string
@@ -25,13 +25,15 @@ export type AgentEvent =
   | { type: "table"; table: AgentTable }
   /** Snapshot of a procurement request, rendered as an interactive card */
   | { type: "request"; request: ProcurementRequest }
+  /** Pre-filled intake form; the chat opens it for review */
+  | { type: "form"; form: IntakePrefill }
   /** Follow-up prompts offered to the user */
   | { type: "suggestions"; items: string[] }
 
 export type ChatTurn = { role: "user" | "agent"; text: string }
 
-/** What the user sent: message text plus names of attached documents. */
-export type AgentInput = { text: string; attachments: string[] }
+/** What the user sent: message text, names of attached documents, or a completed intake form. */
+export type AgentInput = { text: string; attachments: string[]; form?: IntakeSubmission }
 
 export type AgentResponder = (
   input: AgentInput,

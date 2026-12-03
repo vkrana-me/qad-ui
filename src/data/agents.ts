@@ -1,6 +1,6 @@
 import { type LucideIcon, ShoppingCart } from "lucide-react"
 
-import { SAMPLE_QUOTE } from "@/agents/procurement/responder"
+import { SAMPLE_QUOTE } from "@/agents/procurement/intake"
 
 export const agentCategories = [
   "Procurement",
@@ -66,7 +66,7 @@ export const agents: Agent[] = [
       { text: "Raise a request from the sample quote", attachments: [SAMPLE_QUOTE] },
       { text: "I need 5 laptops for new engineers" },
       { text: "Show my requests" },
-      { text: "Who needs to approve a $120k purchase?" },
+      { text: "Open a blank intake form" },
     ],
   },
 ]

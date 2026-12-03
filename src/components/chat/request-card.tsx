@@ -8,13 +8,11 @@ import {
   Pause,
   Scale,
   Sparkles,
+  SquarePen,
   TriangleAlert,
 } from "lucide-react"
-import { useState } from "react"
-
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   type CheckStatus,
   type ProcurementRequest,
@@ -52,30 +50,25 @@ function Section({ title, children, aside }: { title: string; children: React.Re
 }
 
 /**
- * A procurement request as one card: intake form (editable while Draft),
+ * A procurement request as one card: intake summary (edited via the form),
  * checks, approval route, contract lane, lifecycle and audit trail.
  */
 export function RequestCard({
   request: r,
   interactive,
   onAction,
+  onEdit,
 }: {
   request: ProcurementRequest
   /** Only the latest card in the chat accepts input */
   interactive: boolean
   onAction: (text: string) => void
+  /** Reopen the intake form for this request */
+  onEdit?: (request: ProcurementRequest) => void
 }) {
-  const editable = interactive && r.status === "Draft"
-  const [values, setValues] = useState(() => Object.fromEntries(r.fields.map((f) => [f.key, f.value])))
+  const draft = interactive && r.status === "Draft"
   const s = statusStyle[r.status]
-  const aiFilled = r.fields.filter((f) => f.source === "document" || f.source === "history").length
-
-  const submit = () => {
-    const changes = r.fields
-      .filter((f) => values[f.key]?.trim() && values[f.key].trim() !== f.value)
-      .map((f) => `${f.label} → ${values[f.key].trim()}`)
-    onAction([`Submit ${r.id} for approval`, ...changes].join("\n"))
-  }
+  const aiFilled = r.fields.filter((f) => f.source !== "user").length
 
   return (
     <article aria-label={`Request ${r.id}`} className="relative overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-sm">
@@ -127,58 +120,49 @@ export function RequestCard({
 
       {/* Intake form */}
       <Section
-        title="Intake form"
+        title="Request details"
         aside={
           <p className="flex items-center gap-1 text-body-sm text-muted-foreground">
             <Sparkles className="size-3.5 text-primary" aria-hidden="true" /> {aiFilled} of {r.fields.length} filled by agent
           </p>
         }
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            submit()
-          }}
-        >
-          <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-            {r.fields.map((f) => (
-              <div key={f.key} className="min-w-0">
-                <dt className="flex items-center justify-between gap-2 text-body-sm text-muted-foreground">
-                  {editable ? <label htmlFor={`${r.id}-${f.key}`}>{f.label}</label> : f.label}
-                  <span
-                    className={cn(
-                      "shrink-0 rounded px-1.5 text-[0.75rem] leading-5",
-                      f.source === "user" ? "bg-muted text-foreground" : "bg-primary/8 text-qad-red-300"
-                    )}
-                  >
-                    {sourceLabel[f.source]}
-                  </span>
-                </dt>
-                <dd className="mt-1">
-                  {editable ? (
-                    <Input
-                      id={`${r.id}-${f.key}`}
-                      value={values[f.key]}
-                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                      className="h-9 text-body-sm"
-                    />
-                  ) : (
-                    <p className="text-body-md">{f.value}</p>
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          {r.fields.map((f) => (
+            <div key={f.key} className="min-w-0">
+              <dt className="flex items-center justify-between gap-2 text-body-sm text-muted-foreground">
+                {f.label}
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1.5 text-[0.75rem] leading-5",
+                    f.source === "user" ? "bg-muted text-foreground" : "bg-primary/8 text-qad-red-300"
                   )}
-                  {f.note && <p className="mt-0.5 text-body-sm text-muted-foreground">{f.note}</p>}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {editable && (
-            <div className="mt-5 flex flex-wrap gap-2">
-              <Button type="submit">Submit for approval</Button>
-              <Button type="button" variant="outline" onClick={() => onAction(`Park ${r.id} — waiting on vendor`)}>
-                <Pause data-icon="inline-start" /> Park
-              </Button>
+                >
+                  {sourceLabel[f.source]}
+                </span>
+              </dt>
+              <dd className="mt-1">
+                <p className="text-body-md">{f.value}</p>
+                {f.note && <p className="mt-0.5 text-body-sm text-muted-foreground">{f.note}</p>}
+              </dd>
             </div>
-          )}
-        </form>
+          ))}
+        </dl>
+        {draft && (
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button type="button" onClick={() => onAction(`Submit ${r.id} for approval`)}>
+              Submit for approval
+            </Button>
+            {onEdit && (
+              <Button type="button" variant="outline" onClick={() => onEdit(r)}>
+                <SquarePen data-icon="inline-start" /> Edit in form
+              </Button>
+            )}
+            <Button type="button" variant="ghost" onClick={() => onAction(`Park ${r.id} — waiting on vendor`)}>
+              <Pause data-icon="inline-start" /> Park
+            </Button>
+          </div>
+        )}
       </Section>
 
       {/* Checks */}

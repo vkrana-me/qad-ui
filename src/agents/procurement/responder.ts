@@ -14,7 +14,11 @@ import {
   streamText,
   toolStep,
 } from "@/lib/agent-runtime"
+import { extractFromDocument, laptopPrefill, SAMPLE_QUOTE } from "@/agents/procurement/intake"
 import {
+  type IntakeKey,
+  type IntakeSubmission,
+  parseAmount,
   type ProcurementRequest,
   type RequestField,
   type RequestStatus,
@@ -25,7 +29,6 @@ import {
 /* Demo state — fictional data, kept in memory for this browser tab.   */
 /* ------------------------------------------------------------------ */
 
-export const SAMPLE_QUOTE = "Northbeam_Order_Form_Q-2291.pdf"
 
 const people: Record<string, string> = {
   "Budget owner": "Priya Shah",
@@ -93,121 +96,101 @@ function buildApprovals(r: ProcurementRequest) {
 function runChecks(r: ProcurementRequest) {
   const budgetLeft = r.amount > 50_000 ? 142_000 : 38_500
   const share = Math.round((r.amount / budgetLeft) * 100)
+  const sourcing = field(r, "sourcing")
+  const newSupplier = r.intake?.notes.supplier?.startsWith("Not yet")
   r.checks = [
-    {
-      label: "Supplier",
-      status: "pass",
-      detail: `${field(r, "supplier")} is active in Coupa · risk Low · tax form and insurance on file`,
-    },
+    newSupplier
+      ? { label: "Supplier", status: "warn", detail: `${field(r, "supplier")} isn't in Coupa yet — onboarding (tax form, insurance, risk review) starts on submit` }
+      : { label: "Supplier", status: "pass", detail: `${field(r, "supplier")} is active in Coupa · risk Low · tax form and insurance on file` },
     {
       label: "Budget",
       status: share > 100 ? "fail" : share > 80 ? "warn" : "pass",
       detail: `${usd(budgetLeft)} available in ${field(r, "costCenter")} FY27 budget · this request uses ${share}%`,
     },
-    r.amount > competitiveQuoteThreshold
-      ? {
-          label: "Sourcing",
-          status: "warn",
-          detail: `Over ${usd(competitiveQuoteThreshold)}: 3 quotes or a sole-source justification is required. Incumbent renewal — justification drafted for you to confirm.`,
-        }
-      : { label: "Sourcing", status: "pass", detail: "Catalog item under the competitive-quote threshold" },
+    r.amount <= competitiveQuoteThreshold
+      ? { label: "Sourcing", status: "pass", detail: `Under the ${usd(competitiveQuoteThreshold)} competitive-quote threshold` }
+      : sourcing === "Existing contract"
+        ? { label: "Sourcing", status: "pass", detail: "Bought under an existing contract — no new quotes needed" }
+        : sourcing === "Sole source"
+          ? { label: "Sourcing", status: "warn", detail: "Sole source — Procurement will confirm the justification" }
+          : sourcing === "Competitive quotes (3)"
+            ? { label: "Sourcing", status: r.documents.length >= 3 ? "pass" : "warn", detail: `${r.documents.length} of 3 quotes attached — add the rest before Procurement review` }
+            : { label: "Sourcing", status: "fail", detail: `Over ${usd(competitiveQuoteThreshold)}: choose competitive quotes, sole source or existing contract` },
     needsContract(r)
-      ? { label: "Contract", status: "pass", detail: `${field(r, "productGroup")} needs a contract record — supplier paper attached` }
-      : { label: "Contract", status: "pass", detail: "Catalog purchase — no contract record needed" },
+      ? { label: "Contract", status: r.documents.length ? "pass" : "warn", detail: `${field(r, "productGroup")} needs a contract record — ${r.documents.length ? "supplier paper attached" : "attach the supplier's contract"}` }
+      : { label: "Contract", status: "pass", detail: "No contract record needed for this product group" },
     { label: "Duplicates", status: "pass", detail: "No open request or PO for this supplier and item" },
   ]
 }
 
-function newRequest(title: string, amount: number, fields: RequestField[], documents: string[]) {
-  const r: ProcurementRequest = {
-    id: `PR-2026-0${seq++}`,
-    title,
-    status: "Draft",
-    amount,
-    documents,
-    fields,
-    checks: [],
-    approvals: [],
-    contract: null,
-    stages: [],
-    outputs: [],
-    audit: [],
+const fmtDate = (iso: string) =>
+  iso ? new Date(`${iso}T00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : ""
+
+const money = (n: number, currency: string) =>
+  n.toLocaleString("en-US", { style: "currency", currency: currency || "USD", maximumFractionDigits: 0 })
+
+function fieldsFrom({ values: v, sources: s, notes: n }: IntakeSubmission): RequestField[] {
+  const f = (key: string, label: string, value: string, k: IntakeKey): RequestField => ({
+    key,
+    label,
+    value: value || "—",
+    source: s[k] ?? "user",
+    note: n[k],
+  })
+  const amount = parseAmount(v.amount)
+  return [
+    f("supplier", "Supplier", v.supplier, "supplier"),
+    f("description", "Description", v.description, "description"),
+    f("amount", "Amount", money(amount, v.currency), "amount"),
+    v.endDate
+      ? f("term", "Service term", `${fmtDate(v.startDate)} – ${fmtDate(v.endDate)}`, "startDate")
+      : f("term", "Need by", fmtDate(v.startDate), "startDate"),
+    f("entity", "Legal entity", v.legalEntity, "legalEntity"),
+    f("department", "Department", v.department, "department"),
+    f("productGroup", "Product group", v.productGroup, "productGroup"),
+    f("gl", "GL account", v.glAccount, "glAccount"),
+    f("costCenter", "Cost center", v.costCenter, "costCenter"),
+    ...(v.sourcing ? [f("sourcing", "Sourcing", v.sourcing, "sourcing")] : []),
+  ]
+}
+
+/** Create a request from a submitted form, or update the one it was opened from. */
+function upsertFromForm(sub: IntakeSubmission) {
+  let r = sub.requestId ? requests.find((x) => x.id === sub.requestId) : undefined
+  if (!r) {
+    r = {
+      id: `PR-2026-0${seq++}`,
+      title: "",
+      status: "Draft",
+      amount: 0,
+      documents: [],
+      fields: [],
+      checks: [],
+      approvals: [],
+      contract: null,
+      stages: [],
+      outputs: [],
+      audit: [],
+    }
+    requests.push(r)
   }
+  r.title = sub.values.title
+  r.amount = parseAmount(sub.values.amount)
+  r.documents = sub.documents
+  r.fields = fieldsFrom(sub)
+  r.intake = structuredClone({ values: sub.values, sources: sub.sources, notes: sub.notes, documents: sub.documents })
   r.stages = stagesFor(needsContract(r))
   runChecks(r)
   buildApprovals(r)
-  log(r, "You", "Started request")
-  if (documents.length) log(r, "Agent", `Read ${documents.join(", ")} and filled ${fields.filter((f) => f.source === "document").length} fields`)
-  log(r, "Agent", "Recommended coding from prior spend; ran supplier, budget and policy checks")
-  requests.push(r)
+
+  const keys = Object.keys(sub.values) as IntakeKey[]
+  const byAgent = keys.filter((k) => sub.values[k] && sub.sources[k] && sub.sources[k] !== "user").length
+  const filled = keys.filter((k) => sub.values[k]).length
+  log(r, "You", `${sub.requestId ? "Updated" : "Submitted"} intake form — ${byAgent} of ${filled} fields from the agent, ${filled - byAgent} entered or changed by you`)
+  if (sub.documents.length) log(r, "Agent", `Attached ${sub.documents.join(", ")}`)
+  log(r, "Agent", "Ran supplier, budget and policy checks")
   currentId = r.id
   return r
-}
-
-const saasRequest = (doc: string) =>
-  newRequest(
-    "Observability platform renewal — 12 months",
-    86_400,
-    [
-      { key: "supplier", label: "Supplier", value: "Northbeam Observability Inc.", source: "document", note: "Matched supplier SUP-20418 in Coupa" },
-      { key: "description", label: "Description", value: "Observability platform, 120 host licenses", source: "document" },
-      { key: "amount", label: "Amount", value: usd(86_400), source: "document", note: "Quote Q-2291, valid to Dec 31" },
-      { key: "term", label: "Service term", value: "Jan 1 – Dec 31, 2027", source: "document" },
-      { key: "entity", label: "Legal entity", value: "QAD Inc. (US01)", source: "document", note: "Bill-to on the order form" },
-      { key: "department", label: "Department", value: "Platform Engineering (4200)", source: "history", note: "Same as last 3 renewals" },
-      { key: "productGroup", label: "Product group", value: "IT · SaaS", source: "history" },
-      { key: "gl", label: "GL account", value: "6420 · Software subscriptions", source: "history", note: "Used on 4 prior invoices" },
-      { key: "costCenter", label: "Cost center", value: "CC-4210", source: "history" },
-    ],
-    [doc]
-  )
-
-const laptopRequest = (qty: number) =>
-  newRequest(
-    `Engineering laptops × ${qty}`,
-    qty * 1_950,
-    [
-      { key: "supplier", label: "Supplier", value: "Brightline Computers", source: "history", note: "Preferred catalog supplier" },
-      { key: "description", label: "Description", value: `${qty} × 14" developer laptop, 32 GB`, source: "user" },
-      { key: "amount", label: "Amount", value: usd(qty * 1_950), source: "policy", note: "Catalog price $1,950 each" },
-      { key: "term", label: "Need by", value: "Jan 6, 2027", source: "user" },
-      { key: "entity", label: "Legal entity", value: "QAD Inc. (US01)", source: "history" },
-      { key: "department", label: "Department", value: "Platform Engineering (4200)", source: "history", note: "Your home department" },
-      { key: "productGroup", label: "Product group", value: "IT · Hardware", source: "history" },
-      { key: "gl", label: "GL account", value: "1610 · Computer equipment", source: "policy", note: "Capitalised over $1,500 per unit" },
-      { key: "costCenter", label: "Cost center", value: "CC-4210", source: "history" },
-    ],
-    []
-  )
-
-/** Apply "Label → value" or "change <label> to <value>" edits from the user. */
-function applyEdits(r: ProcurementRequest, text: string) {
-  const pairs: [string, string][] = []
-  for (const m of text.matchAll(/^\s*([^→\n]+?)\s*→\s*(.+)$/gm)) pairs.push([m[1], m[2]])
-  const verbal = text.match(/(?:change|set|update)\s+(?:the\s+)?(.+?)\s+to\s+(.+)/i)
-  if (verbal) pairs.push([verbal[1], verbal[2].replace(/[.]$/, "")])
-
-  const changed: string[] = []
-  for (const [label, value] of pairs) {
-    const f = r.fields.find((x) => x.label.toLowerCase() === label.trim().toLowerCase())
-      ?? r.fields.find((x) => x.label.toLowerCase().includes(label.trim().toLowerCase()))
-    if (!f || f.value === value.trim()) continue
-    log(r, "You", `Changed ${f.label}: ${f.value} → ${value.trim()}`)
-    f.value = value.trim()
-    f.source = "user"
-    f.note = undefined
-    changed.push(f.label)
-    if (f.key === "amount") {
-      const n = Number(value.replace(/[^\d.]/g, ""))
-      if (n) r.amount = n
-    }
-  }
-  if (changed.length) {
-    r.stages = stagesFor(needsContract(r))
-    runChecks(r)
-    buildApprovals(r)
-  }
-  return changed
 }
 
 function find(text: string) {
@@ -215,45 +198,64 @@ function find(text: string) {
   return requests.find((r) => r.id === (id ?? currentId))
 }
 
-/* ------------------------------------------------------------------ */
-/* Intents                                                             */
-/* ------------------------------------------------------------------ */
-
-async function* startFromDocument(doc: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+async function* readDocument(doc: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   yield* toolStep("read", `Reading ${doc}`, signal, 800)
   yield* toolStep("extract", "Extracting supplier, amount, term and entity", signal)
   yield* toolStep("code", "Recommending coding from prior spend", signal)
-  yield* toolStep("checks", "Checking supplier, budget and policy", signal)
-  const r = saasRequest(doc)
+  const form = extractFromDocument(doc)
+  const n = Object.keys(form.values).length
   yield* streamText(
-    `I read the order form and drafted **${r.id}**. Fields tagged “From document” came from the quote; coding is based on how this supplier was booked before. Review the form, change anything that's wrong, then submit.\n\nOne thing needs you: this is over ${usd(competitiveQuoteThreshold)}, so policy requires 3 quotes or a sole-source justification. I drafted a justification because this is an incumbent renewal.`,
+    `I read **${doc}** and pre-filled **${n} fields** of the intake form. Each field shows where it came from. Check anything marked “Drafted”, then submit.`,
     signal
   )
-  yield snapshot(r)
-  yield { type: "suggestions", items: ["Submit for approval", "Who needs to approve this?", "Park — waiting on vendor"] }
+  yield { type: "form", form }
 }
 
-async function* startLaptops(qty: number, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+async function* conversationalForm(qty: number, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   yield* toolStep("catalog", "Searching Coupa catalog", signal)
   yield* toolStep("code", "Recommending coding from your department's spend", signal)
-  yield* toolStep("checks", "Checking supplier, budget and policy", signal)
-  const r = laptopRequest(qty)
   yield* streamText(
-    `Drafted **${r.id}** from the preferred catalog. At ${usd(r.amount)} it only needs your budget owner — no contract or Legal review for a catalog buy.`,
+    `I found the preferred catalog laptop and filled in the intake form for **${qty} units**. Review it and submit — a catalog buy needs no contract or Legal review.`,
     signal
   )
-  yield snapshot(r)
-  yield { type: "suggestions", items: ["Submit for approval", "Change quantity to 8"] }
+  yield { type: "form", form: laptopPrefill(qty) }
 }
 
-async function* submit(r: ProcurementRequest, text: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
-  const changed = applyEdits(r, text)
+async function* blankForm(signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  yield* streamText(
+    "Here's the intake form. Upload a quote, contract or SOW in the form and I'll pre-fill it — or fill it in yourself.",
+    signal
+  )
+  yield { type: "form", form: { values: {}, sources: {}, notes: {}, documents: [] } }
+}
+
+async function* fromForm(sub: IntakeSubmission, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  const editing = Boolean(sub.requestId)
+  yield* toolStep("save", editing ? `Updating ${sub.requestId}` : "Creating request in Coupa", signal)
+  yield* toolStep("checks", "Checking supplier, budget and policy", signal)
+  const r = upsertFromForm(sub)
+  const blocking = r.checks.filter((c) => c.status === "fail")
+
+  if (!sub.submit || blocking.length) {
+    yield* streamText(
+      blocking.length
+        ? `Saved **${r.id}** as a draft. It can't be submitted yet: ${blocking.map((c) => c.detail.toLowerCase()).join("; ")}.`
+        : `Saved **${r.id}** as a draft. Submit it when you're ready.`,
+      signal
+    )
+    yield snapshot(r)
+    yield { type: "suggestions", items: blocking.length ? ["Edit the form"] : ["Submit for approval"] }
+    return
+  }
+  yield* submit(r, signal)
+}
+
+async function* submit(r: ProcurementRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   if (r.status !== "Draft") {
     yield* streamText(`**${r.id}** was already submitted — it's in **${r.status}**.`, signal)
     yield snapshot(r)
     return
   }
-  if (changed.length) yield* toolStep("recheck", `Re-checking after your changes to ${changed.join(", ")}`, signal)
   yield* toolStep("budget", `Reserving ${usd(r.amount)} against budget`, signal)
   yield* toolStep("route", "Routing by department, product group and amount", signal)
   setStage(r, "Approval", "In approval")
@@ -261,8 +263,9 @@ async function* submit(r: ProcurementRequest, text: string, signal: AbortSignal)
   log(r, "You", "Submitted for approval")
   log(r, "Agent", `Reserved ${usd(r.amount)} in ${field(r, "costCenter")}; routed to ${r.approvals.map((a) => a.role).join(" → ")}`)
   const band = routeFor(r.amount)
+  const warns = r.checks.filter((c) => c.status === "warn").length
   yield* streamText(
-    `Submitted. Under the delegation-of-authority matrix (${band.band}), **${r.approvals.length} approver${r.approvals.length > 1 ? "s" : ""}** sign off in order. Budget is reserved, and re-checked at each approval.`,
+    `Submitted **${r.id}**. Under the delegation-of-authority matrix (${band.band}), **${r.approvals.length} approver${r.approvals.length > 1 ? "s" : ""}** sign off in order. Budget is reserved and re-checked at each approval.${warns ? ` ${warns} check${warns > 1 ? "s" : ""} flagged for Procurement to follow up.` : ""}`,
     signal
   )
   yield snapshot(r)
@@ -481,42 +484,32 @@ async function* auditTrail(r: ProcurementRequest, signal: AbortSignal): AsyncGen
   }
 }
 
-async function* askForDetails(signal: AbortSignal): AsyncGenerator<AgentEvent> {
-  yield* streamText(
-    "Happy to set that up. Attach the quote, contract or SOW and I'll fill in the request from it. Or tell me **what** you're buying, **from whom**, roughly **how much**, and **when** you need it.",
-    signal
-  )
-  yield { type: "suggestions", items: ["Use the sample quote", "I need 5 laptops for new engineers"] }
-}
-
 /* ------------------------------------------------------------------ */
 
-export const procurementResponder: AgentResponder = async function* ({ text, attachments }, _history, signal) {
+export const procurementResponder: AgentResponder = async function* ({ text, attachments, form }, _history, signal) {
   const q = text.toLowerCase()
   await sleep(250, signal)
 
-  if (attachments.length) return yield* startFromDocument(attachments[0], signal)
-  if (/sample quote/.test(q)) return yield* startFromDocument(SAMPLE_QUOTE, signal)
+  if (form) return yield* fromForm(form, signal)
+  if (attachments.length) return yield* readDocument(attachments[0], signal)
+  if (/sample quote/.test(q)) return yield* readDocument(SAMPLE_QUOTE, signal)
   if (/my requests|open requests|status of|show requests|workload/.test(q)) return yield* tracker(signal)
   if (/who (needs to )?approve|approval matrix|approvals? (does|do|for)/.test(q)) return yield* approvalQuestion(text, signal)
   if (/preferred (contract )?terms/.test(q)) return yield* termsQuestion(signal)
 
   const laptops = q.match(/(\d+)?\s*laptops?/)
-  if (laptops && !/change quantity/.test(q)) return yield* startLaptops(Number(laptops[1] ?? 5), signal)
-
-  const r = find(text)
-  if (/change quantity to (\d+)/.test(q) && r) {
-    const n = Number(q.match(/change quantity to (\d+)/)![1])
-    yield* toolStep("reprice", `Repricing for ${n} units`, signal)
-    applyEdits(r, `Amount → ${usd(n * 1_950)}\nDescription → ${n} × 14" developer laptop, 32 GB`)
-    r.title = `Engineering laptops × ${n}`
-    yield* streamText(`Updated to **${n} laptops** (${usd(r.amount)}). The approval route ${routeFor(r.amount).roles.length > 1 ? "now includes the department head" : "is unchanged"}.`, signal)
-    yield snapshot(r)
-    yield { type: "suggestions", items: ["Submit for approval"] }
+  if (laptops) return yield* conversationalForm(Number(laptops[1] ?? 5), signal)
+  if (/^(new request|open (the )?(intake )?form|intake form|raise a request|start a request)/.test(q)) return yield* blankForm(signal)
+  if (/^(i need|we need|buy|purchase|order|renew)/.test(q)) {
+    yield* streamText(
+      "Happy to set that up. Upload the quote, contract or SOW and I'll pre-fill the intake form from it. Or tell me **what** you're buying, **from whom**, roughly **how much**, and **when** you need it.",
+      signal
+    )
+    yield { type: "suggestions", items: ["Use the sample quote", "Open a blank intake form", "I need 5 laptops for new engineers"] }
     return
   }
 
-  if (/^(i need|we need|buy|purchase|order|renew|raise|new request|start)/.test(q)) return yield* askForDetails(signal)
+  const r = find(text)
   if (!r) {
     yield* streamText("I can raise a procurement request from a quote or a description, track your requests, and explain approval and contract rules.", signal)
     yield { type: "suggestions", items: ["Use the sample quote", "I need 5 laptops for new engineers", "Show my requests"] }
@@ -525,19 +518,12 @@ export const procurementResponder: AgentResponder = async function* ({ text, att
 
   if (/^resume/.test(q)) return yield* resume(r, signal)
   if (/park/.test(q)) return yield* park(r, text, signal)
-  if (/submit/.test(q)) return yield* submit(r, text, signal)
+  if (/submit/.test(q)) return yield* submit(r, signal)
   if (/audit/.test(q)) return yield* auditTrail(r, signal)
   if (/approv/.test(q) && r.status === "In approval") return yield* approveAll(r, signal)
   if (/send to legal/.test(q) && r.status === "Procurement review") return yield* toLegal(r, signal)
   if (/legal sign/.test(q) && r.status === "Legal review") return yield* legalDone(r, signal)
   if (/signature|signed/.test(q) && r.status === "Out for signature") return yield* signed(r, signal)
-  if (/change|set|update|→/.test(q)) {
-    const changed = applyEdits(r, text)
-    yield* streamText(changed.length ? `Updated ${changed.join(", ")}. Checks and approval route are re-run.` : "I couldn't match that to a field on the form.", signal)
-    yield snapshot(r)
-    yield { type: "suggestions", items: nextFor(r) }
-    return
-  }
 
   yield* streamText(`**${r.id}** is in **${r.status}**.`, signal)
   yield snapshot(r)

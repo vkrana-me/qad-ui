@@ -32,11 +32,20 @@ const scenarios = [
   { name: "Home · mobile", path: "/", viewport: mobile },
   { name: "Agent chat · empty", path: "/agents/procurement" },
   {
-    name: "Agent chat · conversation",
+    name: "Intake form · pre-filled from document",
     path: "/agents/procurement",
     setup: async (page) => {
       await page.getByRole("button", { name: "Raise a request from the sample quote" }).click()
-      await page.getByRole("button", { name: "Submit for approval" }).first().waitFor({ timeout: 20_000 })
+      await page.getByRole("dialog", { name: "New procurement request" }).waitFor({ timeout: 20_000 })
+    },
+  },
+  {
+    name: "Intake form · validation errors",
+    path: "/agents/procurement",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "New request", exact: true }).click()
+      await page.getByRole("button", { name: "Submit request" }).click()
+      await page.getByText("Add a short title").waitFor()
     },
   },
   {
@@ -45,7 +54,7 @@ const scenarios = [
     setup: async (page) => {
       const chip = (name) => page.getByRole("button", { name, exact: true }).last()
       await chip("Raise a request from the sample quote").click()
-      await chip("Submit for approval").click({ timeout: 20_000 })
+      await chip("Submit request").click({ timeout: 20_000 })
       await chip("Simulate approvals").click({ timeout: 20_000 })
       await chip("Send to Legal").waitFor({ timeout: 20_000 })
       await page.locator("details summary").last().click()
@@ -65,6 +74,15 @@ const scenarios = [
     setup: async (page) => {
       await page.getByRole("button", { name: "Open chats" }).click()
       await page.getByRole("dialog", { name: "Chats" }).waitFor()
+    },
+  },
+  {
+    name: "Intake form · mobile",
+    path: "/agents/procurement",
+    viewport: mobile,
+    setup: async (page) => {
+      await page.getByRole("button", { name: "New request form" }).click()
+      await page.getByRole("dialog", { name: "New procurement request" }).waitFor()
     },
   },
   { name: "404", path: "/does-not-exist" },

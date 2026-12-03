@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { ChatComposer } from "@/components/chat/chat-composer"
 import { ChatMessage } from "@/components/chat/chat-message"
+import { IntakeFormDialog } from "@/components/chat/intake-form-dialog"
 import type { Agent } from "@/data/agents"
 import { type ChatMessage as Message, useAgentChat } from "@/hooks/use-agent-chat"
 import type { AgentResponder } from "@/lib/agent-runtime"
+import type { IntakePrefill, IntakeSubmission, ProcurementRequest } from "@/lib/procurement"
 
 const greeting = () => {
   const h = new Date().getHours()
@@ -17,13 +19,57 @@ export function ChatView({
   responder,
   initialMessages,
   onChange,
+  autoSubmit,
+  onAutoSubmitted,
 }: {
   agent: Agent
   responder: AgentResponder | undefined
   initialMessages: Message[]
   onChange: (messages: Message[]) => void
+  /** A form completed outside this chat (sidebar) to send on mount */
+  autoSubmit?: IntakeSubmission
+  onAutoSubmitted?: () => void
 }) {
-  const { messages, busy, send, stop } = useAgentChat(responder, { initialMessages, onChange })
+  const [form, setForm] = useState<{ open: boolean; prefill?: IntakePrefill; key: number }>({ open: false, key: 0 })
+  const openForm = useCallback((prefill?: IntakePrefill) => setForm((f) => ({ open: true, prefill, key: f.key + 1 })), [])
+  const { messages, busy, send, stop } = useAgentChat(responder, { initialMessages, onChange, onForm: openForm })
+
+  const submitForm = useCallback(
+    (sub: IntakeSubmission) => {
+      setForm((f) => ({ ...f, open: false }))
+      const title = sub.values.title
+      const text = sub.requestId
+        ? `${sub.submit ? "Update and submit" : "Update"} ${sub.requestId}: ${title}`
+        : `${sub.submit ? "Submit request" : "Save draft"}: ${title}`
+      void send(text, [], sub)
+    },
+    [send]
+  )
+
+  const editRequest = (r: ProcurementRequest) =>
+    r.intake && openForm({ ...structuredClone(r.intake), requestId: r.id })
+
+  // Sidebar submissions arrive with a fresh chat. Deferred so StrictMode's
+  // mount/unmount/mount doesn't abort the reply it starts.
+  useEffect(() => {
+    if (!autoSubmit) return
+    const t = setTimeout(() => {
+      submitForm(autoSubmit)
+      onAutoSubmitted?.()
+    }, 0)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
+  }, [])
+
+  const dialog = (
+    <IntakeFormDialog
+      key={form.key}
+      open={form.open}
+      onOpenChange={(open) => setForm((f) => ({ ...f, open }))}
+      prefill={form.prefill}
+      onSubmit={submitForm}
+    />
+  )
   const scrollRef = useRef<HTMLDivElement>(null)
   const Icon = agent.icon
 
@@ -68,6 +114,7 @@ export function ChatView({
             ))}
           </div>
         </div>
+        {dialog}
       </div>
     )
   }
@@ -91,6 +138,8 @@ export function ChatView({
               message={m}
               interactive={!busy && m === last}
               onAction={(t) => send(t)}
+              onEdit={editRequest}
+              onOpenForm={openForm}
             />
           ))}
           {followUps.length > 0 && (
@@ -115,6 +164,7 @@ export function ChatView({
           Demo data · responses are scripted
         </p>
       </div>
+      {dialog}
     </>
   )
 }

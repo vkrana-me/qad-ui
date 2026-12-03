@@ -1,14 +1,16 @@
-import { Menu, Plus } from "lucide-react"
+import { ClipboardList, Menu, Plus } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { useParams } from "react-router"
 
 import { responders } from "@/agents"
 import { ChatSidebar } from "@/components/chat/chat-sidebar"
 import { ChatView } from "@/components/chat/chat-view"
+import { IntakeFormDialog } from "@/components/chat/intake-form-dialog"
 import { Button } from "@/components/ui/button"
 import { getAgent } from "@/data/agents"
 import type { ChatMessage } from "@/hooks/use-agent-chat"
 import { useConversations } from "@/hooks/use-conversations"
+import type { IntakeSubmission } from "@/lib/procurement"
 import NotFoundPage from "@/pages/not-found"
 
 /** Full-screen agent workspace, laid out like Claude desktop. */
@@ -18,6 +20,16 @@ export default function AgentChatPage() {
   const chats = useConversations(slug)
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // Intake form opened from the menu; a submission starts a new chat
+  const [formOpen, setFormOpen] = useState(false)
+  const [formKey, setFormKey] = useState(0)
+  const [pending, setPending] = useState<{ chatId: string; submission: IntakeSubmission } | null>(null)
+
+  const openRequestForm = () => {
+    setDrawerOpen(false)
+    setFormKey((k) => k + 1)
+    setFormOpen(true)
+  }
 
   const { activeId, save } = chats
   const onChange = useCallback((messages: ChatMessage[]) => save(activeId, messages), [activeId, save])
@@ -36,6 +48,7 @@ export default function AgentChatPage() {
     conversations: chats.conversations,
     activeId,
     onDelete: chats.remove,
+    onNewRequest: openRequestForm,
   }
 
   return (
@@ -83,9 +96,14 @@ export default function AgentChatPage() {
           <Button variant="ghost" size="icon" onClick={() => setDrawerOpen(true)} aria-label="Open chats">
             <Menu />
           </Button>
-          <Button variant="ghost" size="icon" onClick={chats.newChat} aria-label="New chat">
-            <Plus />
-          </Button>
+          <div className="flex gap-1">
+            <Button variant="ghost" size="icon" onClick={openRequestForm} aria-label="New request form">
+              <ClipboardList />
+            </Button>
+            <Button variant="ghost" size="icon" onClick={chats.newChat} aria-label="New chat">
+              <Plus />
+            </Button>
+          </div>
         </header>
 
         <ChatView
@@ -94,8 +112,20 @@ export default function AgentChatPage() {
           responder={responders[slug]}
           initialMessages={chats.activeMessages}
           onChange={onChange}
+          autoSubmit={pending?.chatId === activeId ? pending.submission : undefined}
+          onAutoSubmitted={() => setPending(null)}
         />
       </main>
+
+      <IntakeFormDialog
+        key={formKey}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        onSubmit={(submission) => {
+          setFormOpen(false)
+          setPending({ chatId: chats.newChat(), submission })
+        }}
+      />
     </div>
   )
 }
