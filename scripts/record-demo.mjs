@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Records a captioned walkthrough of every feature and writes:
- *   docs/demo/procurement-agent-demo.gif   (frames captured with Playwright, encoded with gifenc)
- *   docs/demo/procurement-agent-demo.webm  (Playwright's own screen recording)
+ *   public/demo/procurement-agent-demo.gif   (frames captured with Playwright, encoded with gifenc)
+ *   public/demo/procurement-agent-demo.webm  (Playwright's own screen recording)
  *
  *   npm run demo:record
  */
@@ -16,7 +16,8 @@ import { PNG } from "pngjs"
 const { applyPalette, GIFEncoder, quantize } = gifenc // CommonJS package
 import { build, preview } from "vite"
 
-const OUT = join(import.meta.dirname, "..", "docs", "demo")
+// In public/ so the build (and Vercel) serves them at /demo/…
+const OUT = join(import.meta.dirname, "..", "public", "demo")
 const NAME = "procurement-agent-demo"
 const VIEW = { width: 1280, height: 760 }
 const FRAME_MS = 140
@@ -325,7 +326,7 @@ async function main() {
   await writeFile(join(OUT, `${NAME}.gif`), gif.bytes())
 
   const secs = Math.round(merged.reduce((n, f) => n + f.delay, 0) / 1000)
-  console.log(`✔ ${merged.length} frames · ~${secs}s → docs/demo/${NAME}.gif and .webm`)
+  console.log(`✔ ${merged.length} frames · ~${secs}s → public/demo/${NAME}.gif and .webm`)
 }
 
 main().catch((err) => {
