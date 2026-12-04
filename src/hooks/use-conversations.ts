@@ -16,7 +16,7 @@ const storageKey = (slug: string) => `qad-ai:chats:${slug}`
 const settle = (messages: ChatMessage[]): ChatMessage[] =>
   messages.map((m) => (m.role === "agent" && m.status === "streaming" ? { ...m, status: "stopped" } : m))
 
-function load(slug: string): Conversation[] {
+export function loadConversations(slug: string): Conversation[] {
   try {
     const raw = localStorage.getItem(storageKey(slug))
     const list = raw ? (JSON.parse(raw) as Conversation[]) : []
@@ -35,9 +35,9 @@ const titleFrom = (messages: ChatMessage[]) => {
  * Chat history for one agent, kept in this browser only (localStorage).
  * The active chat is a draft until its first message is saved.
  */
-export function useConversations(slug: string) {
-  const [conversations, setConversations] = useState<Conversation[]>(() => load(slug))
-  const [activeId, setActiveId] = useState(uid)
+export function useConversations(slug: string, initialId?: string) {
+  const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations(slug))
+  const [activeId, setActiveId] = useState(() => initialId ?? uid())
 
   useEffect(() => {
     try {

@@ -1,18 +1,14 @@
-import { ClipboardList, House, PanelLeftClose, PanelLeftOpen, Plus, Trash2, X } from "lucide-react"
+import { ClipboardList, House, PanelLeftClose, PanelLeftOpen, Trash2, X } from "lucide-react"
 import { Link } from "react-router"
 
-import { AgentStatusBadge } from "@/components/agents/agent-status-badge"
 import { Button } from "@/components/ui/button"
-import type { Agent } from "@/data/agents"
 import type { Conversation } from "@/hooks/use-conversations"
 import { cn } from "@/lib/utils"
 
 type Props = {
-  agent: Agent
   conversations: Conversation[]
   activeId: string
   onSelect: (id: string) => void
-  onNewChat: () => void
   /** Open a blank intake form */
   onNewRequest: () => void
   onDelete: (id: string) => void
@@ -22,31 +18,24 @@ type Props = {
   onClose?: () => void
 }
 
-/** Claude-desktop style sidebar: new chat, agent, recents, home. */
+/** Claude-desktop style sidebar: new request, recents, home. */
 export function ChatSidebar({
-  agent,
   conversations,
   activeId,
   onSelect,
-  onNewChat,
   onNewRequest,
   onDelete,
   collapsed = false,
   onToggleCollapse,
   onClose,
 }: Props) {
-  const Icon = agent.icon
-
   if (collapsed) {
     return (
       <div className="flex h-full w-14 flex-col items-center gap-2 border-r bg-muted/60 py-3">
         <Button variant="ghost" size="icon" onClick={onToggleCollapse} aria-label="Expand sidebar">
           <PanelLeftOpen />
         </Button>
-        <Button size="icon" onClick={onNewChat} aria-label="New chat" className="rounded-full">
-          <Plus />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={onNewRequest} aria-label="New request form">
+        <Button size="icon" onClick={onNewRequest} aria-label="New request" className="rounded-full">
           <ClipboardList />
         </Button>
         <div className="flex-1" />
@@ -76,45 +65,18 @@ export function ChatSidebar({
         )}
       </div>
 
-      {/* New chat */}
+      {/* New request */}
       <div className="px-3 pt-2">
         <button
           type="button"
-          onClick={onNewChat}
+          onClick={onNewRequest}
           className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-body-md font-medium transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <span className="flex size-7 items-center justify-center rounded-full bg-foreground text-background">
-            <Plus className="size-4" />
-          </span>
-          New chat
-        </button>
-        <button
-          type="button"
-          onClick={onNewRequest}
-          className="mt-0.5 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-body-md transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <span className="flex size-7 items-center justify-center rounded-full border bg-card text-primary">
             <ClipboardList className="size-4" />
           </span>
           New request
         </button>
-      </div>
-
-      {/* Agents — current agent highlighted */}
-      <div className="px-3 pt-5">
-        <p className="px-2 text-body-sm text-muted-foreground">Agents</p>
-        <Link
-          to={`/agents/${agent.slug}`}
-          aria-current="page"
-          onClick={onClose}
-          className="mt-1.5 flex items-center gap-3 rounded-lg bg-card px-2 py-2 shadow-xs ring-1 ring-border transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <span className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <Icon className="size-4" />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-body-sm font-medium">{agent.name}</span>
-          <AgentStatusBadge status={agent.status} />
-        </Link>
       </div>
 
       {/* Recents */}

@@ -30,6 +30,24 @@ const mobile = { width: 375, height: 812 }
 const scenarios = [
   { name: "Home", path: "/" },
   { name: "Home · mobile", path: "/", viewport: mobile },
+  {
+    name: "Home · recent conversations",
+    path: "/",
+    setup: async (page) => {
+      await page.evaluate(() => {
+        const now = Date.now()
+        const chats = ["Observability renewal", "Engineering laptops", "Acme consulting SOW", "Older chat"].map((title, i) => ({
+          id: `seed${i}`,
+          title,
+          updatedAt: now - i * 3_600_000,
+          messages: [{ id: `u${i}`, role: "user", text: title }],
+        }))
+        localStorage.setItem("qad-ai:chats:procurement", JSON.stringify(chats))
+      })
+      await page.reload({ waitUntil: "networkidle" })
+      await page.getByRole("link", { name: /Acme consulting SOW/ }).waitFor()
+    },
+  },
   { name: "Agent chat · empty", path: "/agents/procurement" },
   {
     name: "Intake form · pre-filled from document",
@@ -81,7 +99,7 @@ const scenarios = [
     path: "/agents/procurement",
     viewport: mobile,
     setup: async (page) => {
-      await page.getByRole("button", { name: "New request form" }).click()
+      await page.getByRole("button", { name: "New request" }).click()
       await page.getByRole("dialog", { name: "New procurement request" }).waitFor()
     },
   },

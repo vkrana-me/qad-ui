@@ -1,6 +1,6 @@
-import { ClipboardList, Menu, Plus } from "lucide-react"
+import { ClipboardList, Menu } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
-import { useParams } from "react-router"
+import { useParams, useSearchParams } from "react-router"
 
 import { responders } from "@/agents"
 import { ChatSidebar } from "@/components/chat/chat-sidebar"
@@ -17,11 +17,13 @@ import NotFoundPage from "@/pages/not-found"
 export default function AgentChatPage() {
   const { slug = "" } = useParams()
   const agent = getAgent(slug)
-  const chats = useConversations(slug)
+  // Deep links from Home: ?chat=<id> opens a conversation, ?new=request the form
+  const [params, setParams] = useSearchParams()
+  const chats = useConversations(slug, params.get("chat") ?? undefined)
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Intake form opened from the menu; a submission starts a new chat
-  const [formOpen, setFormOpen] = useState(false)
+  const [formOpen, setFormOpen] = useState(() => params.get("new") === "request")
   const [formKey, setFormKey] = useState(0)
   const [pending, setPending] = useState<{ chatId: string; submission: IntakeSubmission } | null>(null)
 
@@ -34,6 +36,12 @@ export default function AgentChatPage() {
   const { activeId, save } = chats
   const onChange = useCallback((messages: ChatMessage[]) => save(activeId, messages), [activeId, save])
 
+  // Deep-link params are one-shot; drop them so the URL doesn't go stale.
+  useEffect(() => {
+    if (params.size) setParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on mount
+  }, [])
+
   useEffect(() => {
     if (!drawerOpen) return
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawerOpen(false)
@@ -44,7 +52,6 @@ export default function AgentChatPage() {
   if (!agent) return <NotFoundPage />
 
   const sidebarProps = {
-    agent,
     conversations: chats.conversations,
     activeId,
     onDelete: chats.remove,
@@ -60,7 +67,6 @@ export default function AgentChatPage() {
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((c) => !c)}
           onSelect={chats.select}
-          onNewChat={chats.newChat}
         />
       </aside>
 
@@ -81,29 +87,20 @@ export default function AgentChatPage() {
                 chats.select(id)
                 setDrawerOpen(false)
               }}
-              onNewChat={() => {
-                chats.newChat()
-                setDrawerOpen(false)
-              }}
             />
           </aside>
         </div>
       )}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile-only header: menu + new chat */}
+        {/* Mobile-only header: menu + new request */}
         <header className="flex h-14 shrink-0 items-center justify-between px-3 md:hidden">
           <Button variant="ghost" size="icon" onClick={() => setDrawerOpen(true)} aria-label="Open chats">
             <Menu />
           </Button>
-          <div className="flex gap-1">
-            <Button variant="ghost" size="icon" onClick={openRequestForm} aria-label="New request form">
-              <ClipboardList />
-            </Button>
-            <Button variant="ghost" size="icon" onClick={chats.newChat} aria-label="New chat">
-              <Plus />
-            </Button>
-          </div>
+          <Button variant="ghost" size="icon" onClick={openRequestForm} aria-label="New request">
+            <ClipboardList />
+          </Button>
         </header>
 
         <ChatView
