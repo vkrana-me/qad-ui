@@ -5,7 +5,7 @@
  * the reader is a document-extraction service; the shape stays the same.
  */
 import { competitiveQuoteThreshold } from "@/agents/procurement/policy"
-import type { IntakeKey, IntakePrefill, IntakeValues } from "@/lib/procurement"
+import type { IntakeKey, IntakePrefill, IntakeValues, RequestKind } from "@/lib/procurement"
 import type { FieldSource } from "@/lib/procurement"
 
 export const SAMPLE_QUOTE = "Northbeam_Order_Form_Q-2291.pdf"
@@ -34,6 +34,9 @@ export const options = {
   ],
   currency: ["USD", "EUR", "GBP", "INR", "AUD"],
   sourcing: ["Competitive quotes (3)", "Sole source", "Existing contract"],
+  contractType: ["Order form", "Master services agreement (MSA)", "Statement of work (SOW)", "Non-disclosure agreement (NDA)", "Data processing agreement (DPA)", "Renewal / amendment"],
+  autoRenewal: ["Yes", "No"],
+  dataAccess: ["Yes", "No"],
 } satisfies Partial<Record<IntakeKey, string[]>>
 
 /** Coding the agent recommends for a request type. */
@@ -69,6 +72,13 @@ function builder(): Built & { set: (k: IntakeKey, v: string, s: FieldSource, not
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase())
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
 
+/** Contract paper (order forms, SOWs, agreements) vs a plain quote or catalog buy. */
+export function kindForDocument(name: string): RequestKind {
+  return name === SAMPLE_QUOTE || /order|sow|statement|contract|agreement|msa|nda|dpa|renewal|subscription|licen/i.test(name)
+    ? "contract"
+    : "purchase"
+}
+
 /** Read a document and propose form values. Mock: derives them from the file name. */
 export function extractFromDocument(name: string): IntakePrefill {
   const b = builder()
@@ -93,9 +103,12 @@ export function extractFromDocument(name: string): IntakePrefill {
       "agent",
       "Drafted by the agent — please confirm"
     )
+    b.set("contractType", "Order form", "document")
+    b.set("autoRenewal", "Yes", "document", "Renews annually unless cancelled 30 days before")
+    b.set("dataAccess", "Yes", "document", "Ingests QAD system logs and metrics")
   } else {
     const n = name.toLowerCase()
-    const type = /sow|service|consult|statement/.test(n)
+    const type = /sow|service|consult|statement|translat|training/.test(n)
       ? "Professional services"
       : /laptop|hardware|device|server/.test(n)
         ? "Hardware"
@@ -123,9 +136,13 @@ export function extractFromDocument(name: string): IntakePrefill {
     b.set("glAccount", codingFor[type].glAccount, "policy", "Recommended for this request type")
     b.set("costCenter", requesterDefaults.costCenter, "history")
     if (amount > competitiveQuoteThreshold) b.set("sourcing", "Competitive quotes (3)", "policy", `Required over $${competitiveQuoteThreshold / 1000}k`)
+    if (kindForDocument(name) === "contract") {
+      b.set("contractType", /sow|statement/.test(n) ? "Statement of work (SOW)" : /nda/.test(n) ? "Non-disclosure agreement (NDA)" : /msa|agreement/.test(n) ? "Master services agreement (MSA)" : "Order form", "document")
+      b.set("autoRenewal", "No", "document")
+    }
   }
 
-  return { values: b.values, sources: b.sources, notes: b.notes, documents: [name] }
+  return { values: b.values, sources: b.sources, notes: b.notes, documents: [name], kind: kindForDocument(name) }
 }
 
 /** Build a form from what the user said in chat (laptop scenario). */
@@ -143,5 +160,5 @@ export function laptopPrefill(qty: number): IntakePrefill {
   b.set("glAccount", "1610 · Computer equipment", "policy", "Capitalised over $1,500 per unit")
   b.set("costCenter", requesterDefaults.costCenter, "history")
   if (qty * 1_950 > competitiveQuoteThreshold) b.set("sourcing", "Existing contract", "policy", "Catalog pricing under master agreement")
-  return { values: b.values, sources: b.sources, notes: b.notes, documents: [] }
+  return { values: b.values, sources: b.sources, notes: b.notes, documents: [], kind: "purchase" }
 }

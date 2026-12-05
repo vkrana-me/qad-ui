@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import {
   type CheckStatus,
   type ProcurementRequest,
+  type RequestCheck,
   type RequestStatus,
   sourceLabel,
 } from "@/lib/procurement"
@@ -28,6 +29,7 @@ const statusStyle: Record<RequestStatus, { variant: "default" | "secondary" | "o
   "Legal review": { variant: "secondary", dot: "bg-qad-red-300" },
   "Out for signature": { variant: "secondary", dot: "bg-qad-blue-60" },
   "PO issued": { variant: "default", dot: "bg-emerald-400" },
+  Completed: { variant: "default", dot: "bg-emerald-400" },
   Parked: { variant: "outline", dot: "bg-amber-500" },
 }
 
@@ -37,7 +39,27 @@ const checkIcon: Record<CheckStatus, { Icon: typeof Check; cls: string; label: s
   fail: { Icon: CircleX, cls: "text-destructive", label: "Failed" },
 }
 
-function Section({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+/** Pass / warn / fail list used by request and supplier cards. */
+export function CheckList({ checks }: { checks: RequestCheck[] }) {
+  return (
+    <ul className="space-y-2.5">
+      {checks.map((c) => {
+        const { Icon, cls, label } = checkIcon[c.status]
+        return (
+          <li key={c.label} className="flex gap-3">
+            <Icon className={cn("mt-0.5 size-4 shrink-0", cls)} aria-label={label} />
+            <p className="text-body-sm">
+              <span className="font-medium">{c.label}.</span>{" "}
+              <span className="text-muted-foreground">{c.detail}</span>
+            </p>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+export function Section({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
     <section className="border-t px-5 py-4 sm:px-6">
       <div className="flex items-baseline justify-between gap-3">
@@ -168,20 +190,7 @@ export function RequestCard({
       {/* Checks */}
       {r.checks.length > 0 && (
         <Section title="Checks">
-          <ul className="space-y-2.5">
-            {r.checks.map((c) => {
-              const { Icon, cls, label } = checkIcon[c.status]
-              return (
-                <li key={c.label} className="flex gap-3">
-                  <Icon className={cn("mt-0.5 size-4 shrink-0", cls)} aria-label={label} />
-                  <p className="text-body-sm">
-                    <span className="font-medium">{c.label}.</span>{" "}
-                    <span className="text-muted-foreground">{c.detail}</span>
-                  </p>
-                </li>
-              )
-            })}
-          </ul>
+          <CheckList checks={r.checks} />
         </Section>
       )}
 

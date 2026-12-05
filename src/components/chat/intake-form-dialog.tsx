@@ -4,6 +4,7 @@ import { useId, useRef, useState } from "react"
 import { codingFor, extractFromDocument, options, SAMPLE_QUOTE } from "@/agents/procurement/intake"
 import { competitiveQuoteThreshold } from "@/agents/procurement/policy"
 import { Button } from "@/components/ui/button"
+import { DatePicker } from "@/components/ui/date-picker"
 import {
   Dialog,
   DialogContent,
@@ -22,6 +23,7 @@ import {
   type IntakeSubmission,
   type IntakeValues,
   parseAmount,
+  type RequestKind,
   sourceLabel,
   usd,
 } from "@/lib/procurement"
@@ -61,14 +63,20 @@ const required: [IntakeKey, string][] = [
   ["costCenter", "Add the cost center"],
 ]
 
-function validate(v: IntakeValues, draft: boolean): Errors {
+function validate(v: IntakeValues, draft: boolean, kind: RequestKind): Errors {
   const e: Errors = {}
   if (draft) {
     if (!v.title.trim()) e.title = "Add a short title to save a draft"
     return e
   }
   for (const [k, msg] of required) if (!v[k].trim()) e[k] = msg
-  if (v.amount && !parseAmount(v.amount)) e.amount = "Enter a number, e.g. 12500"
+  // A no-spend contract (e.g. an NDA) may be 0
+  const zeroOk = kind === "contract" && v.amount.trim() === "0"
+  if (v.amount && !parseAmount(v.amount) && !zeroOk) e.amount = "Enter a number, e.g. 12500"
+  if (kind === "contract") {
+    if (!v.contractType) e.contractType = "Choose the contract type"
+    if (!v.dataAccess) e.dataAccess = "Tell us whether the supplier will access QAD systems or data"
+  }
   if (v.endDate && v.startDate && v.endDate < v.startDate) e.endDate = "End date must be after the start date"
   if (parseAmount(v.amount) > competitiveQuoteThreshold) {
     if (!v.sourcing) e.sourcing = "Required over the competitive-quote threshold"
@@ -93,6 +101,7 @@ function IntakeForm({
   const [sources, setSources] = useState(prefill?.sources ?? {})
   const [notes, setNotes] = useState(prefill?.notes ?? {})
   const [documents, setDocuments] = useState(prefill?.documents ?? [])
+  const [kind, setKind] = useState<RequestKind>(prefill?.kind ?? "purchase")
   const [reading, setReading] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(
     prefill?.documents.length && !prefill.requestId
@@ -136,20 +145,23 @@ function IntakeForm({
     setValues((x) => ({ ...x, ...Object.fromEntries(keys.map((k) => [k, found.values[k]])) }))
     setSources((s) => ({ ...s, ...Object.fromEntries(keys.map((k) => [k, found.sources[k]])) }))
     setNotes((n) => ({ ...n, ...Object.fromEntries(keys.map((k) => [k, found.notes[k]])) }))
+    if (found.kind) setKind(found.kind)
     setErrors({})
     setReading(null)
     setBanner(`Pre-filled ${keys.length} fields from ${name}`)
   }
 
   const finish = (submit: boolean) => {
-    const e = validate(values, !submit)
+    const e = validate(values, !submit, kind)
     setErrors(e)
     const first = (Object.keys(e) as IntakeKey[]).find((k) => e[k])
     if (first) {
       formRef.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus()
       return
     }
-    onSubmit({ values, sources, notes, documents, requestId: prefill?.requestId, submit })
+    // Contract-only fields don't travel with a purchase request.
+    const v = kind === "contract" ? values : { ...values, contractType: "", autoRenewal: "", dataAccess: "" }
+    onSubmit({ values: v, sources, notes, documents, kind, requestId: prefill?.requestId, submit })
   }
 
   /* ---------------- field renderers ---------------- */
@@ -196,6 +208,18 @@ function IntakeForm({
     </select>
   )
 
+  const date = (k: IntakeKey, minDate?: string) => (
+    <DatePicker
+      id={id(k)}
+      name={k}
+      value={values[k]}
+      onChange={(v) => set(k, v)}
+      minDate={minDate}
+      aria-invalid={errors[k] ? true : undefined}
+      aria-describedby={describedBy(k)}
+    />
+  )
+
   const area = (k: IntakeKey, rows = 2) => (
     <Textarea
       id={id(k)}
@@ -212,10 +236,31 @@ function IntakeForm({
   return (
     <>
       <DialogHeader className="px-5 pt-5 pb-4 sm:px-6">
-        <DialogTitle className="text-h6 font-normal">{editing ? `Edit ${prefill?.requestId}` : "New procurement request"}</DialogTitle>
+        <DialogTitle className="text-h6 font-normal">
+          {editing ? `Edit ${prefill?.requestId}` : kind === "contract" ? "New contract request" : "New purchase request"}
+        </DialogTitle>
         <DialogDescription className="text-body-sm">
-          Upload a quote, contract or SOW and the agent pre-fills the form. Check what it found, then submit.
+          {kind === "contract"
+            ? "Upload the supplier's contract, order form or SOW and the agent pre-fills the form. Procurement pre-screens the terms; Legal sees it only if needed."
+            : "Upload a quote and the agent pre-fills the form. Check what it found, then submit."}
         </DialogDescription>
+        <div role="radiogroup" aria-label="Request kind" className="mt-3 inline-flex w-fit rounded-lg bg-muted p-0.5">
+          {(["purchase", "contract"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={kind === k}
+              onClick={() => setKind(k)}
+              className={cn(
+                "rounded-md px-3 py-1 text-body-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                kind === k ? "bg-card font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {k === "purchase" ? "Purchase" : "Contract"}
+            </button>
+          ))}
+        </div>
       </DialogHeader>
 
       <form
@@ -248,7 +293,7 @@ function IntakeForm({
               <Upload data-icon="inline-start" /> Upload document
             </Button>
             <p className="text-body-sm text-muted-foreground">
-              Quote, contract or SOW · PDF or Word.{" "}
+              {kind === "contract" ? "Contract, order form or SOW" : "Quote or order"} · PDF or Word.{" "}
               {!documents.includes(SAMPLE_QUOTE) && (
                 <button
                   type="button"
@@ -323,10 +368,10 @@ function IntakeForm({
           </div>
           <div className="hidden sm:block" />
           <FormField {...fp("startDate")} label={values.requestType === "Hardware" || values.requestType === "Other goods" ? "Need by" : "Start date"}>
-            {text("startDate", { type: "date" })}
+            {date("startDate")}
           </FormField>
           <FormField {...fp("endDate")} label="End date" optional>
-            {text("endDate", { type: "date" })}
+            {date("endDate", values.startDate)}
           </FormField>
         </FormGroup>
 
@@ -347,6 +392,20 @@ function IntakeForm({
             {text("costCenter", { placeholder: "CC-0000" })}
           </FormField>
         </FormGroup>
+
+        {kind === "contract" && (
+          <FormGroup title="Contract">
+            <FormField {...fp("contractType")} label="Contract type">
+              {select("contractType")}
+            </FormField>
+            <FormField {...fp("autoRenewal")} label="Auto-renews?" optional>
+              {select("autoRenewal")}
+            </FormField>
+            <FormField {...fp("dataAccess")} label="Will the supplier access QAD systems or data?" className="sm:col-span-2">
+              {select("dataAccess")}
+            </FormField>
+          </FormGroup>
+        )}
 
         {needsSourcing && (
           <FormGroup title={`Sourcing · over ${usd(competitiveQuoteThreshold)}`}>
@@ -386,7 +445,7 @@ function IntakeForm({
   )
 }
 
-function FormField({
+export function FormField({
   id,
   label,
   optional,
@@ -432,7 +491,7 @@ function FormField({
   )
 }
 
-function FormGroup({ title, children }: { title: string; children: React.ReactNode }) {
+export function FormGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <fieldset className="border-t px-5 py-5 sm:px-6">
       <legend className="sr-only">{title}</legend>

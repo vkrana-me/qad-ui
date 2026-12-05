@@ -7,6 +7,7 @@
  */
 
 import type { IntakePrefill, IntakeSubmission, ProcurementRequest } from "@/lib/procurement"
+import type { SupplierPrefill, SupplierRequest, SupplierSubmission } from "@/lib/supplier"
 
 export type AgentTable = {
   caption?: string
@@ -27,13 +28,22 @@ export type AgentEvent =
   | { type: "request"; request: ProcurementRequest }
   /** Pre-filled intake form; the chat opens it for review */
   | { type: "form"; form: IntakePrefill }
+  /** Pre-filled new-supplier form; the chat opens it for review */
+  | { type: "supplier-form"; form: SupplierPrefill }
+  /** Snapshot of a new-supplier request */
+  | { type: "supplier"; supplier: SupplierRequest }
   /** Follow-up prompts offered to the user */
   | { type: "suggestions"; items: string[] }
 
 export type ChatTurn = { role: "user" | "agent"; text: string }
 
-/** What the user sent: message text, names of attached documents, or a completed intake form. */
-export type AgentInput = { text: string; attachments: string[]; form?: IntakeSubmission }
+/** What the user sent: message text, names of attached documents, or a completed form. */
+export type AgentInput = {
+  text: string
+  attachments: string[]
+  form?: IntakeSubmission
+  supplier?: SupplierSubmission
+}
 
 export type AgentResponder = (
   input: AgentInput,

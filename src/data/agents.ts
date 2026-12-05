@@ -65,8 +65,9 @@ export const agents: Agent[] = [
     starterPrompts: [
       { text: "Raise a request from the sample quote", attachments: [SAMPLE_QUOTE] },
       { text: "I need 5 laptops for new engineers" },
+      { text: "We need a mutual NDA with Acme Robotics" },
+      { text: "Set up a new supplier for translation services" },
       { text: "Show my requests" },
-      { text: "Open a blank intake form" },
     ],
   },
 ]

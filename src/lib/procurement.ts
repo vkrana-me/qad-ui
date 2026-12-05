@@ -10,10 +10,15 @@ export type RequestStatus =
   | "Legal review"
   | "Out for signature"
   | "PO issued"
+  | "Completed"
   | "Parked"
 
+/** The three front-door workflows (meeting feedback: route by what the user needs). */
+export type RequestKind = "purchase" | "contract"
+export type Workflow = RequestKind | "supplier"
+
 /** Where a field value came from — shown so users can trust AI-filled data. */
-export type FieldSource = "document" | "history" | "user" | "policy" | "agent"
+export type FieldSource = "document" | "history" | "user" | "policy" | "agent" | "request" | "lookup"
 
 export type RequestField = {
   key: string
@@ -44,6 +49,7 @@ export type AuditEntry = { at: string; actor: string; action: string }
 
 export type ProcurementRequest = {
   id: string
+  kind?: RequestKind
   title: string
   status: RequestStatus
   /** Set while Parked: who/what the request is waiting on */
@@ -73,6 +79,8 @@ export const sourceLabel: Record<FieldSource, string> = {
   user: "You",
   policy: "Policy",
   agent: "Drafted",
+  request: "From request",
+  lookup: "Looked up",
 }
 
 /* ------------------------------------------------------------------ */
@@ -95,6 +103,10 @@ export type IntakeValues = {
   costCenter: string
   sourcing: string
   justification: string
+  /** Contract requests only */
+  contractType: string
+  autoRenewal: string
+  dataAccess: string
 }
 
 export type IntakeKey = keyof IntakeValues
@@ -105,6 +117,8 @@ export type IntakePrefill = {
   sources: Partial<Record<IntakeKey, FieldSource>>
   notes: Partial<Record<IntakeKey, string>>
   documents: string[]
+  /** Purchase or contract; the form lets the user switch */
+  kind?: RequestKind
   /** Set when the form edits an existing request */
   requestId?: string
 }
@@ -115,6 +129,7 @@ export type IntakeSubmission = {
   sources: Partial<Record<IntakeKey, FieldSource>>
   notes: Partial<Record<IntakeKey, string>>
   documents: string[]
+  kind: RequestKind
   requestId?: string
   /** false = save as draft */
   submit: boolean
@@ -136,6 +151,9 @@ export const emptyIntake: IntakeValues = {
   costCenter: "",
   sourcing: "",
   justification: "",
+  contractType: "",
+  autoRenewal: "",
+  dataAccess: "",
 }
 
 export const parseAmount = (s: string) => Number(s.replace(/[^\d.]/g, "")) || 0

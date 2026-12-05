@@ -54,7 +54,7 @@ const scenarios = [
     path: "/agents/procurement",
     setup: async (page) => {
       await page.getByRole("button", { name: "Raise a request from the sample quote" }).click()
-      await page.getByRole("dialog", { name: "New procurement request" }).waitFor({ timeout: 20_000 })
+      await page.getByRole("dialog", { name: "New contract request" }).waitFor({ timeout: 20_000 })
     },
   },
   {
@@ -62,8 +62,19 @@ const scenarios = [
     path: "/agents/procurement",
     setup: async (page) => {
       await page.getByRole("button", { name: "New request", exact: true }).click()
+      await page.getByRole("button", { name: /Purchase request/ }).click()
       await page.getByRole("button", { name: "Submit request" }).click()
       await page.getByText("Add a short title").waitFor()
+    },
+  },
+  {
+    name: "Intake form · date picker open",
+    path: "/agents/procurement?new=request",
+    setup: async (page) => {
+      await page.getByRole("button", { name: /Purchase request/ }).click()
+      await page.getByRole("dialog", { name: "New purchase request" }).getByLabel("Start date").click()
+      await page.locator("[data-slot=popover-content] button[data-day]").first().waitFor()
+      await page.waitForTimeout(300)
     },
   },
   {
@@ -75,6 +86,46 @@ const scenarios = [
       await chip("Submit request").click({ timeout: 20_000 })
       await chip("Simulate approvals").click({ timeout: 20_000 })
       await chip("Send to Legal").waitFor({ timeout: 20_000 })
+      await page.locator("details summary").last().click()
+    },
+  },
+  {
+    name: "New request · workflow picker",
+    path: "/agents/procurement?new=request",
+    setup: async (page) => {
+      await page.getByRole("dialog", { name: "What do you need?" }).waitFor()
+      await page.waitForTimeout(300)
+    },
+  },
+  {
+    name: "New supplier form · lookup and errors",
+    path: "/agents/procurement",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Set up a new supplier for translation services" }).click()
+      const d = page.getByRole("dialog", { name: "New supplier request" })
+      await d.waitFor({ timeout: 20_000 })
+      await d.getByLabel("Legal name").fill("Acme Translations Ltd")
+      await d.getByLabel("Country").selectOption("United Kingdom")
+      await d.getByRole("button", { name: "Look up company" }).click()
+      await d.getByText("Company found").waitFor()
+      await d.getByRole("button", { name: "Request new supplier" }).click()
+      await d.getByText("Add a contact at the supplier").waitFor()
+    },
+  },
+  {
+    name: "Agent chat · new supplier card",
+    path: "/agents/procurement",
+    setup: async (page) => {
+      await page.getByRole("button", { name: "Set up a new supplier for translation services" }).click()
+      const d = page.getByRole("dialog", { name: "New supplier request" })
+      await d.waitFor({ timeout: 20_000 })
+      await d.getByLabel("Legal name").fill("Lingua Partners Ltd")
+      await d.getByLabel("Country").selectOption("United Kingdom")
+      await d.getByLabel("Contact name").fill("Ana Ruiz")
+      await d.getByLabel("Contact email").fill("ana@lingua.example")
+      await d.getByLabel(/access QAD systems/).selectOption("Yes")
+      await d.getByRole("button", { name: "Request new supplier" }).click()
+      await page.getByRole("button", { name: "Simulate supplier response", exact: true }).waitFor({ timeout: 20_000 })
       await page.locator("details summary").last().click()
     },
   },
@@ -100,7 +151,8 @@ const scenarios = [
     viewport: mobile,
     setup: async (page) => {
       await page.getByRole("button", { name: "New request" }).click()
-      await page.getByRole("dialog", { name: "New procurement request" }).waitFor()
+      await page.getByRole("button", { name: /Contract request/ }).click()
+      await page.getByRole("dialog", { name: "New contract request" }).waitFor()
     },
   },
   { name: "404", path: "/does-not-exist" },

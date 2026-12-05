@@ -3,10 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ChatComposer } from "@/components/chat/chat-composer"
 import { ChatMessage } from "@/components/chat/chat-message"
 import { IntakeFormDialog } from "@/components/chat/intake-form-dialog"
+import { SupplierFormDialog } from "@/components/chat/supplier-form-dialog"
 import type { Agent } from "@/data/agents"
-import { type ChatMessage as Message, useAgentChat } from "@/hooks/use-agent-chat"
+import { type ChatMessage as Message, type SendPayload, useAgentChat } from "@/hooks/use-agent-chat"
 import type { AgentResponder } from "@/lib/agent-runtime"
 import type { IntakePrefill, IntakeSubmission, ProcurementRequest } from "@/lib/procurement"
+import type { SupplierPrefill, SupplierSubmission } from "@/lib/supplier"
 
 const greeting = () => {
   const h = new Date().getHours()
@@ -27,12 +29,22 @@ export function ChatView({
   initialMessages: Message[]
   onChange: (messages: Message[]) => void
   /** A form completed outside this chat (sidebar) to send on mount */
-  autoSubmit?: IntakeSubmission
+  autoSubmit?: SendPayload
   onAutoSubmitted?: () => void
 }) {
   const [form, setForm] = useState<{ open: boolean; prefill?: IntakePrefill; key: number }>({ open: false, key: 0 })
   const openForm = useCallback((prefill?: IntakePrefill) => setForm((f) => ({ open: true, prefill, key: f.key + 1 })), [])
-  const { messages, busy, send, stop } = useAgentChat(responder, { initialMessages, onChange, onForm: openForm })
+  const [supplierForm, setSupplierForm] = useState<{ open: boolean; prefill?: SupplierPrefill; key: number }>({ open: false, key: 0 })
+  const openSupplierForm = useCallback(
+    (prefill?: SupplierPrefill) => setSupplierForm((f) => ({ open: true, prefill, key: f.key + 1 })),
+    []
+  )
+  const { messages, busy, send, stop } = useAgentChat(responder, {
+    initialMessages,
+    onChange,
+    onForm: openForm,
+    onSupplierForm: openSupplierForm,
+  })
 
   const submitForm = useCallback(
     (sub: IntakeSubmission) => {
@@ -40,8 +52,16 @@ export function ChatView({
       const title = sub.values.title
       const text = sub.requestId
         ? `${sub.submit ? "Update and submit" : "Update"} ${sub.requestId}: ${title}`
-        : `${sub.submit ? "Submit request" : "Save draft"}: ${title}`
-      void send(text, [], sub)
+        : `${sub.submit ? `Submit ${sub.kind} request` : "Save draft"}: ${title}`
+      void send(text, [], { form: sub })
+    },
+    [send]
+  )
+
+  const submitSupplier = useCallback(
+    (sub: SupplierSubmission) => {
+      setSupplierForm((f) => ({ ...f, open: false }))
+      void send(`Request new supplier: ${sub.values.legalName}`, [], { supplier: sub })
     },
     [send]
   )
@@ -54,7 +74,8 @@ export function ChatView({
   useEffect(() => {
     if (!autoSubmit) return
     const t = setTimeout(() => {
-      submitForm(autoSubmit)
+      if (autoSubmit.form) submitForm(autoSubmit.form)
+      else if (autoSubmit.supplier) submitSupplier(autoSubmit.supplier)
       onAutoSubmitted?.()
     }, 0)
     return () => clearTimeout(t)
@@ -62,13 +83,22 @@ export function ChatView({
   }, [])
 
   const dialog = (
-    <IntakeFormDialog
-      key={form.key}
-      open={form.open}
-      onOpenChange={(open) => setForm((f) => ({ ...f, open }))}
-      prefill={form.prefill}
-      onSubmit={submitForm}
-    />
+    <>
+      <IntakeFormDialog
+        key={form.key}
+        open={form.open}
+        onOpenChange={(open) => setForm((f) => ({ ...f, open }))}
+        prefill={form.prefill}
+        onSubmit={submitForm}
+      />
+      <SupplierFormDialog
+        key={`s${supplierForm.key}`}
+        open={supplierForm.open}
+        onOpenChange={(open) => setSupplierForm((f) => ({ ...f, open }))}
+        prefill={supplierForm.prefill}
+        onSubmit={submitSupplier}
+      />
+    </>
   )
   const scrollRef = useRef<HTMLDivElement>(null)
   const Icon = agent.icon
@@ -84,7 +114,7 @@ export function ChatView({
       onStop={stop}
       busy={busy}
       autoFocus={autoFocus}
-      placeholder="What do you need to buy?"
+      placeholder="What do you need? Describe it, or attach a quote or contract"
     />
   )
 
@@ -98,7 +128,7 @@ export function ChatView({
             <h1 className="text-h4 font-normal">{greeting()}</h1>
           </div>
           <p className="mt-2 text-center text-body-md text-muted-foreground">
-            Raise a purchase request from a quote, contract or SOW, or just describe what you need. I’ll code it, check budget and policy, and route it.
+            Tell me what you need — a purchase, a contract or a new supplier — and I’ll route it to the right workflow, fill in the form and check it against policy.
           </p>
           <div className="mt-8">{composer(true)}</div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -140,6 +170,7 @@ export function ChatView({
               onAction={(t) => send(t)}
               onEdit={editRequest}
               onOpenForm={openForm}
+              onOpenSupplierForm={openSupplierForm}
             />
           ))}
           {followUps.length > 0 && (

@@ -1,11 +1,13 @@
-import { Check, ClipboardList, FileText, Loader2 } from "lucide-react"
+import { Building2, Check, ClipboardList, FileSignature, FileText, Loader2 } from "lucide-react"
 
 import { DataTable } from "@/components/chat/data-table"
 import { RequestCard } from "@/components/chat/request-card"
 import { RichText } from "@/components/chat/rich-text"
+import { SupplierCard } from "@/components/chat/supplier-card"
 import { Button } from "@/components/ui/button"
 import type { ChatMessage as Message } from "@/hooks/use-agent-chat"
 import type { IntakePrefill, ProcurementRequest } from "@/lib/procurement"
+import type { SupplierPrefill } from "@/lib/supplier"
 import { cn } from "@/lib/utils"
 
 /** Claude-style message: user in a muted bubble, agent as plain text (no bubble). */
@@ -15,6 +17,7 @@ export function ChatMessage({
   onAction,
   onEdit,
   onOpenForm,
+  onOpenSupplierForm,
 }: {
   message: Message
   /** Latest agent reply: its request card accepts input */
@@ -22,6 +25,7 @@ export function ChatMessage({
   onAction: (text: string) => void
   onEdit?: (request: ProcurementRequest) => void
   onOpenForm?: (form: IntakePrefill) => void
+  onOpenSupplierForm?: (form: SupplierPrefill) => void
 }) {
   if (message.role === "user") {
     return (
@@ -80,6 +84,10 @@ export function ChatMessage({
           </div>
         )}
 
+        {(message.suppliers ?? []).map((s, i) => (
+          <SupplierCard key={`${s.id}-${i}`} supplier={s} />
+        ))}
+
         {requests.map((r, i) => (
           <RequestCard
             key={`${r.id}-${i}`}
@@ -90,8 +98,30 @@ export function ChatMessage({
           />
         ))}
 
-        {(message.forms ?? []).map((f, i) => (
-          <FormPrompt key={i} form={f} onOpen={onOpenForm ? () => onOpenForm(f) : undefined} />
+        {(message.forms ?? []).map((f, i) => {
+          const filled = Object.values(f.values).filter(Boolean).length
+          const contract = f.kind === "contract"
+          return (
+            <FormPrompt
+              key={i}
+              Icon={contract ? FileSignature : ClipboardList}
+              title={f.values.title || (contract ? "Contract request form" : "Purchase request form")}
+              detail={`${filled ? `${filled} fields pre-filled` : "Blank form"}${f.documents.length ? ` from ${f.documents.join(", ")}` : ""}`}
+              action={filled ? "Review form" : "Open form"}
+              onOpen={onOpenForm ? () => onOpenForm(f) : undefined}
+            />
+          )
+        })}
+
+        {(message.supplierForms ?? []).map((f, i) => (
+          <FormPrompt
+            key={`s${i}`}
+            Icon={Building2}
+            title={f.values.legalName ? `New supplier: ${f.values.legalName}` : "New supplier form"}
+            detail={f.linkedRequestId ? `For ${f.linkedRequestId} · name, country, contact and what you're buying` : "Name, country, contact and what you're buying"}
+            action="Open form"
+            onOpen={onOpenSupplierForm ? () => onOpenSupplierForm(f) : undefined}
+          />
         ))}
 
         {message.tables.map((t, i) => (
@@ -109,24 +139,32 @@ export function ChatMessage({
   )
 }
 
-/** Agent-offered intake form: summary plus a button to (re)open it. */
-function FormPrompt({ form, onOpen }: { form: IntakePrefill; onOpen?: () => void }) {
-  const filled = Object.values(form.values).filter(Boolean).length
+/** Agent-offered form: summary plus a button to (re)open it. */
+function FormPrompt({
+  Icon,
+  title,
+  detail,
+  action,
+  onOpen,
+}: {
+  Icon: typeof ClipboardList
+  title: string
+  detail: string
+  action: string
+  onOpen?: () => void
+}) {
   return (
     <div className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/8 text-primary">
-        <ClipboardList className="size-5" aria-hidden="true" />
+        <Icon className="size-5" aria-hidden="true" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-body-md font-medium">{form.values.title || "Procurement intake form"}</p>
-        <p className="text-body-sm text-muted-foreground">
-          {filled ? `${filled} fields pre-filled` : "Blank form"}
-          {form.documents.length > 0 && ` from ${form.documents.join(", ")}`}
-        </p>
+        <p className="text-body-md font-medium">{title}</p>
+        <p className="text-body-sm text-muted-foreground">{detail}</p>
       </div>
       {onOpen && (
         <Button type="button" variant="outline" onClick={onOpen}>
-          {filled ? "Review form" : "Open form"}
+          {action}
         </Button>
       )}
     </div>

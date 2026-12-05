@@ -6,11 +6,13 @@ import { responders } from "@/agents"
 import { ChatSidebar } from "@/components/chat/chat-sidebar"
 import { ChatView } from "@/components/chat/chat-view"
 import { IntakeFormDialog } from "@/components/chat/intake-form-dialog"
+import { SupplierFormDialog } from "@/components/chat/supplier-form-dialog"
+import { WorkflowPicker } from "@/components/chat/workflow-picker"
 import { Button } from "@/components/ui/button"
 import { getAgent } from "@/data/agents"
-import type { ChatMessage } from "@/hooks/use-agent-chat"
+import type { ChatMessage, SendPayload } from "@/hooks/use-agent-chat"
 import { useConversations } from "@/hooks/use-conversations"
-import type { IntakeSubmission } from "@/lib/procurement"
+import type { RequestKind, Workflow } from "@/lib/procurement"
 import NotFoundPage from "@/pages/not-found"
 
 /** Full-screen agent workspace, laid out like Claude desktop. */
@@ -22,15 +24,23 @@ export default function AgentChatPage() {
   const chats = useConversations(slug, params.get("chat") ?? undefined)
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  // Intake form opened from the menu; a submission starts a new chat
-  const [formOpen, setFormOpen] = useState(() => params.get("new") === "request")
-  const [formKey, setFormKey] = useState(0)
-  const [pending, setPending] = useState<{ chatId: string; submission: IntakeSubmission } | null>(null)
+  // New request: pick a workflow, fill its form; a submission starts a new chat
+  const [pickerOpen, setPickerOpen] = useState(() => params.get("new") === "request")
+  const [open, setOpen] = useState<{ form: RequestKind | "supplier" | null; key: number }>({ form: null, key: 0 })
+  const [pending, setPending] = useState<{ chatId: string; payload: SendPayload } | null>(null)
 
-  const openRequestForm = () => {
+  const openPicker = () => {
     setDrawerOpen(false)
-    setFormKey((k) => k + 1)
-    setFormOpen(true)
+    setPickerOpen(true)
+  }
+  const pick = (w: Workflow) => {
+    setPickerOpen(false)
+    setOpen((o) => ({ form: w, key: o.key + 1 }))
+  }
+  const close = () => setOpen((o) => ({ ...o, form: null }))
+  const startChat = (payload: SendPayload) => {
+    close()
+    setPending({ chatId: chats.newChat(), payload })
   }
 
   const { activeId, save } = chats
@@ -55,7 +65,7 @@ export default function AgentChatPage() {
     conversations: chats.conversations,
     activeId,
     onDelete: chats.remove,
-    onNewRequest: openRequestForm,
+    onNewRequest: openPicker,
   }
 
   return (
@@ -98,7 +108,7 @@ export default function AgentChatPage() {
           <Button variant="ghost" size="icon" onClick={() => setDrawerOpen(true)} aria-label="Open chats">
             <Menu />
           </Button>
-          <Button variant="ghost" size="icon" onClick={openRequestForm} aria-label="New request">
+          <Button variant="ghost" size="icon" onClick={openPicker} aria-label="New request">
             <ClipboardList />
           </Button>
         </header>
@@ -109,19 +119,28 @@ export default function AgentChatPage() {
           responder={responders[slug]}
           initialMessages={chats.activeMessages}
           onChange={onChange}
-          autoSubmit={pending?.chatId === activeId ? pending.submission : undefined}
+          autoSubmit={pending?.chatId === activeId ? pending.payload : undefined}
           onAutoSubmitted={() => setPending(null)}
         />
       </main>
 
+      <WorkflowPicker open={pickerOpen} onOpenChange={setPickerOpen} onPick={pick} />
       <IntakeFormDialog
-        key={formKey}
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        onSubmit={(submission) => {
-          setFormOpen(false)
-          setPending({ chatId: chats.newChat(), submission })
-        }}
+        key={`i${open.key}`}
+        open={open.form === "purchase" || open.form === "contract"}
+        onOpenChange={(o) => !o && close()}
+        prefill={
+          open.form === "purchase" || open.form === "contract"
+            ? { values: {}, sources: {}, notes: {}, documents: [], kind: open.form }
+            : undefined
+        }
+        onSubmit={(form) => startChat({ form })}
+      />
+      <SupplierFormDialog
+        key={`s${open.key}`}
+        open={open.form === "supplier"}
+        onOpenChange={(o) => !o && close()}
+        onSubmit={(supplier) => startChat({ supplier })}
       />
     </div>
   )

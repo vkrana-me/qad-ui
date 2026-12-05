@@ -2,6 +2,7 @@ import {
   approvalMatrix,
   competitiveQuoteThreshold,
   contractCategories,
+  legalReviewThreshold,
   policyRef,
   preferredTerms,
   routeFor,
@@ -15,15 +16,20 @@ import {
   toolStep,
 } from "@/lib/agent-runtime"
 import { extractFromDocument, laptopPrefill, SAMPLE_QUOTE } from "@/agents/procurement/intake"
+import { inCoupa, lookupSupplier, sameCompany } from "@/agents/procurement/supplier"
 import {
   type IntakeKey,
+  type IntakePrefill,
   type IntakeSubmission,
   parseAmount,
   type ProcurementRequest,
   type RequestField,
+  type RequestKind,
   type RequestStatus,
   usd,
+  type Workflow,
 } from "@/lib/procurement"
+import type { SupplierPrefill, SupplierRequest, SupplierSubmission } from "@/lib/supplier"
 
 /* ------------------------------------------------------------------ */
 /* Demo state — fictional data, kept in memory for this browser tab.   */
@@ -50,15 +56,43 @@ const requests: ProcurementRequest[] = []
 let currentId: string | null = null
 let seq = 148
 
+const suppliers: SupplierRequest[] = []
+let currentSupplierId: string | null = null
+let supSeq = 42
+
 const now = () =>
   new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
 
 const snapshot = (r: ProcurementRequest): AgentEvent => ({ type: "request", request: structuredClone(r) })
 const log = (r: ProcurementRequest, actor: string, action: string) => r.audit.push({ at: now(), actor, action })
 const field = (r: ProcurementRequest, key: string) => r.fields.find((f) => f.key === key)?.value ?? ""
-const needsContract = (r: ProcurementRequest) => contractCategories.includes(field(r, "productGroup"))
+const needsContract = (r: ProcurementRequest) =>
+  r.kind === "contract" || contractCategories.includes(field(r, "productGroup"))
+/** NDAs and other no-spend contracts end when filed — no requisition or PO. */
+const needsPO = (r: ProcurementRequest) => r.amount > 0
 
-function stagesFor(contract: boolean) {
+/** Is the supplier ready to receive a PO? (BRD SUP-06) */
+function supplierState(name: string):
+  | { state: "active"; id: string }
+  | { state: "onboarding"; sr: SupplierRequest }
+  | { state: "new" } {
+  const sr = suppliers.find((s) => sameCompany(s.legalName, name))
+  if (sr?.status === "Active") return { state: "active", id: sr.coupaId ?? sr.id }
+  const existing = inCoupa(name)
+  if (existing && existing.status === "Active") return { state: "active", id: existing.id }
+  if (sr) return { state: "onboarding", sr }
+  return { state: "new" }
+}
+
+const entityCountry: Record<string, string> = {
+  US01: "United States",
+  GB01: "United Kingdom",
+  NL01: "Netherlands",
+  IN01: "India",
+  AU01: "Australia",
+}
+
+function stagesFor(contract: boolean, po = true) {
   return [
     { label: "Intake", owner: "Requestor", sla: sla.intake },
     { label: "Approval", owner: "Approvers", sla: sla.approval },
@@ -68,7 +102,7 @@ function stagesFor(contract: boolean) {
           { label: "Signature", owner: "DocuSign", sla: sla.signature },
         ]
       : []),
-    { label: "Requisition & PO", owner: "Coupa", sla: sla.po },
+    po ? { label: "Requisition & PO", owner: "Coupa", sla: sla.po } : { label: "Filed in Coupa", owner: "Coupa", sla: sla.po },
   ].map((s, i) => ({ ...s, status: i === 0 ? ("current" as const) : ("upcoming" as const) }))
 }
 
@@ -78,9 +112,10 @@ function setStage(r: ProcurementRequest, label: string, status: RequestStatus) {
   r.status = status
 }
 
-function finishAll(r: ProcurementRequest) {
+function finishAll(r: ProcurementRequest, status: RequestStatus = "PO issued") {
   r.stages.forEach((s) => (s.status = "done"))
-  r.status = "PO issued"
+  r.status = status
+  r.parkedOn = undefined
 }
 
 function buildApprovals(r: ProcurementRequest) {
@@ -97,11 +132,14 @@ function runChecks(r: ProcurementRequest) {
   const budgetLeft = r.amount > 50_000 ? 142_000 : 38_500
   const share = Math.round((r.amount / budgetLeft) * 100)
   const sourcing = field(r, "sourcing")
-  const newSupplier = r.intake?.notes.supplier?.startsWith("Not yet")
+  const name = field(r, "supplier")
+  const sup = supplierState(name)
   r.checks = [
-    newSupplier
-      ? { label: "Supplier", status: "warn", detail: `${field(r, "supplier")} isn't in Coupa yet — onboarding (tax form, insurance, risk review) starts on submit` }
-      : { label: "Supplier", status: "pass", detail: `${field(r, "supplier")} is active in Coupa · risk Low · tax form and insurance on file` },
+    sup.state === "new"
+      ? { label: "Supplier", status: "warn", detail: `${name} isn't in Coupa yet — set it up as a new supplier. Approvals can run now; the PO waits until it's active` }
+      : sup.state === "onboarding"
+        ? { label: "Supplier", status: "warn", detail: `Onboarding as ${sup.sr.id} (${sup.sr.status.toLowerCase()}) — the PO waits until it's active` }
+        : { label: "Supplier", status: "pass", detail: `${name} is active in Coupa (${sup.id}) · risk Low · tax form and insurance on file` },
     {
       label: "Budget",
       status: share > 100 ? "fail" : share > 80 ? "warn" : "pass",
@@ -117,8 +155,15 @@ function runChecks(r: ProcurementRequest) {
             ? { label: "Sourcing", status: r.documents.length >= 3 ? "pass" : "warn", detail: `${r.documents.length} of 3 quotes attached — add the rest before Procurement review` }
             : { label: "Sourcing", status: "fail", detail: `Over ${usd(competitiveQuoteThreshold)}: choose competitive quotes, sole source or existing contract` },
     needsContract(r)
-      ? { label: "Contract", status: r.documents.length ? "pass" : "warn", detail: `${field(r, "productGroup")} needs a contract record — ${r.documents.length ? "supplier paper attached" : "attach the supplier's contract"}` }
+      ? {
+          label: "Contract",
+          status: r.documents.length || r.amount === 0 ? "pass" : "warn",
+          detail: `${r.kind === "contract" ? field(r, "contractType") : `${field(r, "productGroup")} needs a contract record`} — ${r.documents.length ? "supplier paper attached" : r.amount === 0 ? "QAD template will be used" : "attach the supplier's contract"}${r.amount && r.amount < legalReviewThreshold ? ` · under ${usd(legalReviewThreshold)}, Procurement can clear it without Legal` : ""}`,
+        }
       : { label: "Contract", status: "pass", detail: "No contract record needed for this product group" },
+    ...(r.intake?.values.dataAccess === "Yes"
+      ? [{ label: "Data protection", status: "warn" as const, detail: "Supplier will access QAD systems or data — QAD DPA and an IT Security review are required" }]
+      : []),
     { label: "Duplicates", status: "pass", detail: "No open request or PO for this supplier and item" },
   ]
 }
@@ -139,6 +184,7 @@ function fieldsFrom({ values: v, sources: s, notes: n }: IntakeSubmission): Requ
   })
   const amount = parseAmount(v.amount)
   return [
+    ...(v.contractType ? [f("contractType", "Contract type", v.contractType, "contractType")] : []),
     f("supplier", "Supplier", v.supplier, "supplier"),
     f("description", "Description", v.description, "description"),
     f("amount", "Amount", money(amount, v.currency), "amount"),
@@ -151,6 +197,8 @@ function fieldsFrom({ values: v, sources: s, notes: n }: IntakeSubmission): Requ
     f("gl", "GL account", v.glAccount, "glAccount"),
     f("costCenter", "Cost center", v.costCenter, "costCenter"),
     ...(v.sourcing ? [f("sourcing", "Sourcing", v.sourcing, "sourcing")] : []),
+    ...(v.autoRenewal ? [f("autoRenewal", "Auto-renews", v.autoRenewal, "autoRenewal")] : []),
+    ...(v.dataAccess ? [f("dataAccess", "Accesses QAD data", v.dataAccess, "dataAccess")] : []),
   ]
 }
 
@@ -175,18 +223,19 @@ function upsertFromForm(sub: IntakeSubmission) {
     requests.push(r)
   }
   r.title = sub.values.title
+  r.kind = sub.kind
   r.amount = parseAmount(sub.values.amount)
   r.documents = sub.documents
   r.fields = fieldsFrom(sub)
-  r.intake = structuredClone({ values: sub.values, sources: sub.sources, notes: sub.notes, documents: sub.documents })
-  r.stages = stagesFor(needsContract(r))
+  r.intake = structuredClone({ values: sub.values, sources: sub.sources, notes: sub.notes, documents: sub.documents, kind: sub.kind })
+  r.stages = stagesFor(needsContract(r), needsPO(r))
   runChecks(r)
   buildApprovals(r)
 
   const keys = Object.keys(sub.values) as IntakeKey[]
   const byAgent = keys.filter((k) => sub.values[k] && sub.sources[k] && sub.sources[k] !== "user").length
   const filled = keys.filter((k) => sub.values[k]).length
-  log(r, "You", `${sub.requestId ? "Updated" : "Submitted"} intake form — ${byAgent} of ${filled} fields from the agent, ${filled - byAgent} entered or changed by you`)
+  log(r, "You", `${sub.requestId ? "Updated" : "Submitted"} ${sub.kind} request form — ${byAgent} of ${filled} fields from the agent, ${filled - byAgent} entered or changed by you`)
   if (sub.documents.length) log(r, "Agent", `Attached ${sub.documents.join(", ")}`)
   log(r, "Agent", "Ran supplier, budget and policy checks")
   currentId = r.id
@@ -204,8 +253,12 @@ async function* readDocument(doc: string, signal: AbortSignal): AsyncGenerator<A
   yield* toolStep("code", "Recommending coding from prior spend", signal)
   const form = extractFromDocument(doc)
   const n = Object.keys(form.values).length
+  const why =
+    form.kind === "contract"
+      ? `It's supplier contract paper (${(form.values.contractType ?? "a contract").toLowerCase()}), so I set it up as a **contract request**.`
+      : "It's a quote, so I set it up as a **purchase request**."
   yield* streamText(
-    `I read **${doc}** and pre-filled **${n} fields** of the intake form. Each field shows where it came from. Check anything marked “Drafted”, then submit.`,
+    `I read **${doc}**. ${why} I pre-filled **${n} fields**; each one shows where it came from. Check anything marked “Drafted”, then submit.`,
     signal
   )
   yield { type: "form", form }
@@ -221,13 +274,258 @@ async function* conversationalForm(qty: number, signal: AbortSignal): AsyncGener
   yield { type: "form", form: laptopPrefill(qty) }
 }
 
-async function* blankForm(signal: AbortSignal): AsyncGenerator<AgentEvent> {
+const why: Record<Workflow, string> = {
+  purchase: "a one-off buy that ends in a purchase order",
+  contract: "you'll be agreeing to terms, so Procurement pre-screens them and Legal sees it only if needed",
+  supplier: "they aren't in Coupa yet and have to be set up before any PO can go to them",
+}
+
+const label: Record<Workflow, string> = {
+  purchase: "purchase request",
+  contract: "contract request",
+  supplier: "new supplier request",
+}
+
+/** Guess the workflow from what the user typed. */
+function classify(q: string): Workflow | null {
+  if (/\b(supplier|vendor)\b/.test(q) && /\b(new|set ?up|add|onboard)/.test(q)) return "supplier"
+  if (/onboard/.test(q)) return "supplier"
+  if (/contract|agreement|\bnda\b|\bmsa\b|\bsow\b|statement of work|\bdpa\b|renew|terms/.test(q)) return "contract"
+  if (/\b(buy|purchase|order|laptops?|licen[cs]es?|equipment|hardware|quote|po)\b/.test(q)) return "purchase"
+  return null
+}
+
+/** "…with Acme Robotics" / "…from Acme" */
+const counterparty = (text: string) =>
+  text.match(/\b(?:with|from)\s+([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*)*)/)?.[1]
+
+async function* frontDoor(signal: AbortSignal, intro = "What do you need? I'll route you to the right workflow:"): AsyncGenerator<AgentEvent> {
   yield* streamText(
-    "Here's the intake form. Upload a quote, contract or SOW in the form and I'll pre-fill it — or fill it in yourself.",
+    `${intro}\n\n- **Purchase request** — buy goods or services; ends in a PO\n- **Contract request** — a new agreement, SOW, NDA or renewal\n- **New supplier** — set up a supplier who isn't in Coupa yet\n\nOr describe it in your own words, or attach a quote or contract, and I'll pick.`,
     signal
   )
-  yield { type: "form", form: { values: {}, sources: {}, notes: {}, documents: [] } }
+  yield { type: "suggestions", items: ["Start a purchase request", "Start a contract request", "Set up a new supplier"] }
 }
+
+/** Open the purchase or contract form, seeded from what the user said. */
+async function* requestForm(kind: RequestKind, text: string, signal: AbortSignal, explain = false): AsyncGenerator<AgentEvent> {
+  const form: IntakePrefill = { values: {}, sources: {}, notes: {}, documents: [], kind }
+  const party = counterparty(text)
+  if (party) {
+    form.values.supplier = party
+    form.sources.supplier = "user"
+    if (supplierState(party).state === "new") form.notes.supplier = "Not in Coupa yet — I'll help you set it up after you submit"
+  }
+  if (kind === "contract") {
+    const q = text.toLowerCase()
+    const type = /\bnda\b|non-disclosure/.test(q)
+      ? "Non-disclosure agreement (NDA)"
+      : /\bsow\b|statement of work/.test(q)
+        ? "Statement of work (SOW)"
+        : /\bmsa\b|master/.test(q)
+          ? "Master services agreement (MSA)"
+          : /\bdpa\b/.test(q)
+            ? "Data processing agreement (DPA)"
+            : /renew/.test(q)
+              ? "Renewal / amendment"
+              : ""
+    if (type) {
+      form.values.contractType = type
+      form.sources.contractType = "user"
+    }
+    if (type.includes("NDA")) {
+      form.values.title = `Mutual NDA${party ? ` with ${party}` : ""}`
+      form.sources.title = "agent"
+      form.values.amount = "0"
+      form.sources.amount = "policy"
+      form.notes.amount = "No spend — QAD's mutual NDA template is used"
+      form.values.requestType = "Professional services"
+      form.sources.requestType = "agent"
+      form.values.productGroup = "Professional services"
+      form.sources.productGroup = "agent"
+      form.values.glAccount = "6510 · Consulting fees"
+      form.sources.glAccount = "agent"
+    }
+  }
+  const lead = explain ? `That's a **${label[kind]}** — ${why[kind]}. ` : ""
+  yield* streamText(
+    `${lead}Here's the ${label[kind]} form. Upload the ${kind === "contract" ? "supplier's contract, order form or SOW" : "quote"} in the form and I'll pre-fill it, or fill it in yourself.`,
+    signal
+  )
+  yield { type: "form", form }
+}
+
+/* ------------------------------------------------------------------ */
+/* New-supplier workflow (BRD §6.3)                                    */
+/* ------------------------------------------------------------------ */
+
+const supplierSnapshot = (s: SupplierRequest): AgentEvent => ({ type: "supplier", supplier: structuredClone(s) })
+const slog = (s: SupplierRequest, actor: string, action: string) => s.audit.push({ at: now(), actor, action })
+
+async function* supplierForm(text: string, signal: AbortSignal, explain = false): AsyncGenerator<AgentEvent> {
+  const prefill: SupplierPrefill = { values: {} }
+  // "Set up <name> as a new supplier" — link it to the request that needs it
+  const named = text.match(/set up (.+?) as a new supplier/i)?.[1]
+  const r = named ? [...requests].reverse().find((x) => sameCompany(field(x, "supplier"), named)) : undefined
+  if (named) prefill.values.legalName = named
+  if (r) {
+    prefill.linkedRequestId = r.id
+    prefill.values.purchase = r.intake?.values.description || r.title
+    const code = r.intake?.values.legalEntity.match(/\((\w+)\)/)?.[1]
+    if (code && entityCountry[code]) prefill.values.country = entityCountry[code]
+    const data = r.intake?.values.dataAccess
+    if (data === "Yes" || data === "No") prefill.values.dataAccess = data
+  } else {
+    const what = text.match(/supplier (?:for|to supply|who (?:does|provides))\s+(.+)/i)?.[1]
+    if (what) prefill.values.purchase = what.replace(/[.?!]$/, "")
+  }
+  const lead = explain ? `That's a **new supplier request** — ${why.supplier}. ` : ""
+  yield* streamText(
+    `${lead}I only need the basics: legal name, country, a contact and what you're buying. I'll look up the rest (Dun & Bradstreet, the company website) and check Coupa for duplicates.${r ? ` It's linked to **${r.id}**, so that request gets its PO as soon as the supplier is active.` : ""}`,
+    signal
+  )
+  yield { type: "supplier-form", form: prefill }
+}
+
+async function* fromSupplier(sub: SupplierSubmission, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  const v = sub.values
+  yield* toolStep("dup", "Checking Coupa for an existing supplier", signal)
+  yield* toolStep("dnb", sub.lookup ? "Using the company lookup from the form" : "Looking up company — Dun & Bradstreet and website", signal, 800)
+  yield* toolStep("screen", "Screening OFAC, EU, UN and UK sanctions lists", signal)
+  const l = sub.lookup ?? lookupSupplier(v.legalName, v.country, v.purchase)
+  const data = v.dataAccess === "Yes"
+
+  const s: SupplierRequest = {
+    id: `SR-2026-00${supSeq++}`,
+    legalName: v.legalName.trim(),
+    country: v.country,
+    contact: `${v.contactName} · ${v.contactEmail}`,
+    purchase: v.purchase,
+    dataAccess: data,
+    status: "Invited",
+    lookup: l,
+    linkedRequestId: sub.linkedRequestId,
+    checks: [
+      l.coupaMatch
+        ? { label: "Duplicate check", status: "warn", detail: `Similar to ${l.coupaMatch.name} (${l.coupaMatch.id}). Procurement confirms it's a different company before activation` }
+        : { label: "Duplicate check", status: "pass", detail: "No supplier in Coupa with this name or D-U-N-S" },
+      { label: "Sanctions", status: "pass", detail: l.sanctions },
+      { label: "Risk assessment", status: l.financialRisk === "Low" ? "pass" : "warn", detail: `Financial risk ${l.financialRisk.toLowerCase()} · ${l.employees} · founded ${l.founded}` },
+      { label: "Code of Conduct", status: "warn", detail: "Sent with the invitation — the supplier must accept it" },
+      { label: "Mutual NDA", status: "warn", detail: "QAD template sent with the invitation" },
+      ...(data ? [{ label: "Security review", status: "warn" as const, detail: "Supplier will access QAD systems or data — IT Security reviews before activation" }] : []),
+    ],
+    steps: [
+      { label: "Requested", owner: "You", status: "done" },
+      { label: "Supplier invited", owner: "Coupa portal", status: "current" },
+      { label: "Supplier responded", owner: "Supplier", status: "upcoming" },
+      ...(data ? [{ label: "Security review", owner: "IT Security", status: "upcoming" as const }] : []),
+      { label: "Active", owner: "Procurement", status: "upcoming" },
+    ],
+    audit: [],
+  }
+  suppliers.push(s)
+  currentSupplierId = s.id
+  slog(s, "You", `Requested new supplier ${s.legalName} (${s.country})`)
+  slog(s, "Agent", `Looked up D-U-N-S ${l.duns}; sanctions: no matches; financial risk ${l.financialRisk.toLowerCase()}`)
+  slog(s, "Agent", `Invited ${v.contactName} to the Coupa supplier portal`)
+
+  const linked = s.linkedRequestId ? requests.find((r) => r.id === s.linkedRequestId) : undefined
+  if (linked) {
+    runChecks(linked)
+    log(linked, "Agent", `Supplier onboarding started (${s.id})`)
+  }
+
+  yield* toolStep("invite", `Inviting ${v.contactName} to the Coupa supplier portal`, signal)
+  yield* streamText(
+    `Created **${s.id}** and invited ${v.contactName} to the Coupa supplier portal. They add their bank and tax details there and accept QAD's Code of Conduct and mutual NDA — I never collect bank details.${l.coupaMatch ? ` I found a similar existing supplier, **${l.coupaMatch.name}**, so Procurement will confirm this is a different company.` : ""}${linked ? ` **${linked.id}** gets its PO as soon as ${s.legalName} is active.` : ""}`,
+    signal
+  )
+  yield supplierSnapshot(s)
+  yield { type: "suggestions", items: ["Simulate supplier response", "Show my requests"] }
+}
+
+async function* supplierResponded(s: SupplierRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  if (s.status === "Active") {
+    yield* streamText(`**${s.legalName}** is already active in Coupa as **${s.coupaId}**.`, signal)
+    yield supplierSnapshot(s)
+    return
+  }
+  yield* toolStep("resp", `${s.legalName} completed their Coupa profile — bank and tax details verified by Coupa`, signal, 700)
+  yield* toolStep("coc", "Code of Conduct accepted · mutual NDA signed", signal)
+  if (s.dataAccess) yield* toolStep("sec", "IT Security approved system and data access", signal)
+  if (s.lookup?.coupaMatch) yield* toolStep("dupok", `Procurement confirmed it's not ${s.lookup.coupaMatch.name}`, signal)
+  yield* toolStep("activate", "Activating supplier in Coupa", signal)
+
+  s.status = "Active"
+  s.coupaId = `SUP-2${String(1000 + supSeq * 7).padStart(4, "0")}`
+  s.steps.forEach((x) => (x.status = "done"))
+  const done: Record<string, string> = {
+    "Code of Conduct": "Accepted by the supplier",
+    "Mutual NDA": "Signed by both parties",
+    "Security review": "Approved by IT Security",
+  }
+  if (s.lookup?.coupaMatch) done["Duplicate check"] = `Confirmed different from ${s.lookup.coupaMatch.name}`
+  s.checks = s.checks.map((c) => ({ ...c, status: "pass", detail: done[c.label] ?? c.detail }))
+  slog(s, s.legalName, "Completed supplier profile (bank and tax details held in Coupa)")
+  slog(s, "Agent", `Activated supplier ${s.coupaId}`)
+
+  yield* streamText(`**${s.legalName}** is active in Coupa as **${s.coupaId}**.`, signal)
+  yield supplierSnapshot(s)
+
+  const r = s.linkedRequestId ? requests.find((x) => x.id === s.linkedRequestId) : undefined
+  if (r) {
+    runChecks(r)
+    log(r, "Agent", `Supplier ${s.legalName} active (${s.coupaId})`)
+    if (r.status === "Parked" && r.parkedOn === "Supplier onboarding") {
+      yield { type: "text", delta: "\n\n" }
+      yield* issuePO(r, signal, `The hold on **${r.id}** is released.`)
+      return
+    }
+    yield* streamText(`\n\n**${r.id}** can carry on — its PO won't be held.`, signal)
+    yield snapshot(r)
+    yield { type: "suggestions", items: nextFor(r) }
+    return
+  }
+  yield { type: "suggestions", items: ["Start a purchase request", "Show my requests"] }
+}
+
+/** Issue the requisition and PO — or hold it until the supplier is active (SUP-06). */
+async function* issuePO(r: ProcurementRequest, signal: AbortSignal, lead: string): AsyncGenerator<AgentEvent> {
+  const name = field(r, "supplier")
+  const sup = supplierState(name)
+  if (sup.state !== "active") {
+    setStage(r, "Requisition & PO", "Parked")
+    r.resumeTo = "Parked"
+    r.parkedOn = "Supplier onboarding"
+    const cur = r.stages.find((st) => st.status === "current")
+    if (cur) cur.status = "parked"
+    log(r, "Agent", `Holding PO — ${name} isn't active in Coupa yet`)
+    yield* streamText(
+      `${lead} The PO can't go to **${name}** until they're active in Coupa, so I've parked **${r.id}** on supplier onboarding${sup.state === "onboarding" ? ` (${sup.sr.id})` : ""}. It issues automatically when onboarding completes.`,
+      signal
+    )
+    yield snapshot(r)
+    yield {
+      type: "suggestions",
+      items: sup.state === "new" ? [`Set up ${name} as a new supplier`, "Show my requests"] : ["Simulate supplier response", "Show my requests"],
+    }
+    return
+  }
+  yield* toolStep("req", "Creating requisition in Coupa", signal)
+  yield* toolStep("po", `Issuing PO to ${name}`, signal)
+  r.outputs = [
+    ...r.outputs.filter((o) => o.label === "Contract"),
+    { label: "Requisition", id: `REQ-${7000 + seq}` },
+    { label: "Purchase order", id: `PO-${5200 + seq}` },
+  ]
+  finishAll(r)
+  log(r, "Agent", `Created ${r.outputs.map((o) => o.id).join(", ")} in Coupa — no re-keying`)
+  yield* streamText(`${lead} **${r.outputs.at(-1)?.id}** is issued to ${name}, linked to **${r.id}**.`, signal)
+  yield snapshot(r)
+  yield { type: "suggestions", items: ["Show the audit trail", "Show my requests"] }
+}
+
 
 async function* fromForm(sub: IntakeSubmission, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   const editing = Boolean(sub.requestId)
@@ -269,7 +567,15 @@ async function* submit(r: ProcurementRequest, signal: AbortSignal): AsyncGenerat
     signal
   )
   yield snapshot(r)
-  yield { type: "suggestions", items: ["Simulate approvals", "Park — waiting on budget owner", "Show my requests"] }
+  const name = field(r, "supplier")
+  yield {
+    type: "suggestions",
+    items: [
+      ...(supplierState(name).state === "new" ? [`Set up ${name} as a new supplier`] : []),
+      "Simulate approvals",
+      "Park — waiting on budget owner",
+    ],
+  }
 }
 
 async function* approveAll(r: ProcurementRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
@@ -279,20 +585,7 @@ async function* approveAll(r: ProcurementRequest, signal: AbortSignal): AsyncGen
     log(r, a.name, `Approved as ${a.role}`)
   }
 
-  if (!needsContract(r)) {
-    yield* toolStep("req", "Creating requisition in Coupa", signal)
-    yield* toolStep("po", `Issuing PO to ${field(r, "supplier")}`, signal)
-    r.outputs = [
-      { label: "Requisition", id: `REQ-${7000 + seq}` },
-      { label: "Purchase order", id: `PO-${5200 + seq}` },
-    ]
-    finishAll(r)
-    log(r, "Agent", `Created ${r.outputs.map((o) => o.id).join(" and ")} in Coupa`)
-    yield* streamText(`All approved. **${r.outputs[1].id}** is issued to ${field(r, "supplier")} and the requisition is closed.`, signal)
-    yield snapshot(r)
-    yield { type: "suggestions", items: ["Show my requests", "Show the audit trail"] }
-    return
-  }
+  if (!needsContract(r)) return yield* issuePO(r, signal, "All approved.")
 
   yield* toolStep("prescreen", "AI pre-screen of supplier paper vs QAD-preferred terms", signal, 900)
   const found: Record<string, string> = {
@@ -301,24 +594,37 @@ async function* approveAll(r: ProcurementRequest, signal: AbortSignal): AsyncGen
     "Auto-renewal notice": "30 days",
     "Limitation of liability": "6 months' fees",
   }
-  const terms = preferredTerms.map((t) => ({
-    term: t.term,
-    preferred: t.preferred,
-    found: found[t.term] ?? t.preferred,
-    ok: !(t.term in found),
-    needsLegal: t.legal && t.term in found,
-  }))
+  // QAD paper (e.g. the mutual NDA template) has no deviations; small contracts skip Legal.
+  const qadPaper = r.documents.length === 0
+  const small = r.amount < legalReviewThreshold
+  const terms = preferredTerms.map((t) => {
+    const dev = !qadPaper && t.term in found
+    return { term: t.term, preferred: t.preferred, found: dev ? found[t.term] : t.preferred, ok: !dev, needsLegal: dev && t.legal && !small }
+  })
   const legal = terms.some((t) => t.needsLegal)
   const commercial = terms.filter((t) => !t.ok && !t.needsLegal).length
   r.contract = {
     lane: legal ? "Legal" : "Procurement",
-    summary: legal
-      ? `${commercial} commercial deviations for Procurement to negotiate · 1 needs legal judgment`
-      : `${commercial} commercial deviations · no legal judgment needed`,
+    summary: qadPaper
+      ? "QAD template — no deviations"
+      : legal
+        ? `${commercial} commercial deviations for Procurement to negotiate · 1 needs legal judgment`
+        : `${commercial} deviations for Procurement · under ${usd(legalReviewThreshold)}, no Legal review`,
     terms,
   }
   setStage(r, "Contract review", "Procurement review")
   log(r, "Agent", `Pre-screened contract: ${r.contract.summary}`)
+  if (!legal) {
+    yield* streamText(
+      qadPaper
+        ? `All approved. This is on **QAD's own template**, so there's nothing to negotiate and no Legal review. Procurement confirms and it goes for signature.`
+        : `All approved. It's under **${usd(legalReviewThreshold)}**, so Procurement clears the ${commercial} deviations itself — no Legal review.`,
+      signal
+    )
+    yield snapshot(r)
+    yield { type: "suggestions", items: ["Simulate Procurement sign-off", "Park — waiting on vendor"] }
+    return
+  }
   yield* streamText(
     `All ${r.approvals.length} approvals are in. I compared the supplier's paper with QAD-preferred terms: Procurement can negotiate the **${commercial} commercial deviations**, but the **liability cap** needs legal judgment.\n\nI can send Legal a review-ready package in GC AI: the contract, this pre-screen, the approvals and the business context.`,
     signal
@@ -338,6 +644,18 @@ async function* toLegal(r: ProcurementRequest, signal: AbortSignal): AsyncGenera
   yield { type: "suggestions", items: ["Simulate Legal sign-off", "Show my requests"] }
 }
 
+async function* procurementCleared(r: ProcurementRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+  yield* toolStep("clear", "Procurement cleared the terms", signal)
+  yield* toolStep("docusign", "Sending envelope via DocuSign", signal)
+  if (r.contract) r.contract.terms.forEach((t) => (t.ok = true))
+  setStage(r, "Signature", "Out for signature")
+  log(r, "Sam Okafor", "Cleared contract terms (no Legal review needed)")
+  log(r, "Agent", "DocuSign envelope ENV-55121 sent to supplier and QAD signatory")
+  yield* streamText(`Procurement cleared the terms. DocuSign envelope **ENV-55121** is out with the supplier, then QAD's authorised signatory.`, signal)
+  yield snapshot(r)
+  yield { type: "suggestions", items: ["Simulate signature", "Park — waiting on vendor"] }
+}
+
 async function* legalDone(r: ProcurementRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   yield* toolStep("redline", "Legal accepted redline: liability cap 12 months' fees", signal)
   yield* toolStep("docusign", "Sending envelope via DocuSign", signal)
@@ -352,19 +670,17 @@ async function* legalDone(r: ProcurementRequest, signal: AbortSignal): AsyncGene
 
 async function* signed(r: ProcurementRequest, signal: AbortSignal): AsyncGenerator<AgentEvent> {
   yield* toolStep("con", "Filing signed contract in Coupa", signal)
-  yield* toolStep("req", "Creating requisition from approved request", signal)
-  yield* toolStep("po", `Issuing PO to ${field(r, "supplier")}`, signal)
-  r.outputs = [
-    { label: "Contract", id: `CON-${3100 + seq}` },
-    { label: "Requisition", id: `REQ-${7000 + seq}` },
-    { label: "Purchase order", id: `PO-${5200 + seq}` },
-  ]
-  finishAll(r)
+  r.outputs = [{ label: "Contract", id: `CON-${3100 + seq}` }]
   log(r, "DocuSign", "Envelope completed")
-  log(r, "Agent", `Created ${r.outputs.map((o) => o.id).join(", ")} in Coupa — no re-keying`)
-  yield* streamText(`Signed and done. The contract, requisition and PO are now in Coupa, linked to **${r.id}**.`, signal)
-  yield snapshot(r)
-  yield { type: "suggestions", items: ["Show the audit trail", "Show my requests"] }
+  log(r, "Agent", `Filed ${r.outputs[0].id} in Coupa`)
+  if (!needsPO(r)) {
+    finishAll(r, "Completed")
+    yield* streamText(`Signed. **${r.outputs[0].id}** is filed in Coupa, linked to **${r.id}**. No spend, so there's no PO.`, signal)
+    yield snapshot(r)
+    yield { type: "suggestions", items: ["Show the audit trail", "Show my requests"] }
+    return
+  }
+  yield* issuePO(r, signal, `Signed. The contract is filed in Coupa as **${r.outputs[0].id}**.`)
 }
 
 async function* park(r: ProcurementRequest, text: string, signal: AbortSignal): AsyncGenerator<AgentEvent> {
@@ -386,6 +702,12 @@ async function* resume(r: ProcurementRequest, signal: AbortSignal): AsyncGenerat
     yield* streamText(`**${r.id}** isn't parked — it's in **${r.status}**.`, signal)
     return
   }
+  if (r.parkedOn === "Supplier onboarding") {
+    yield* streamText(`**${r.id}** resumes by itself once ${field(r, "supplier")} is active in Coupa.`, signal)
+    yield snapshot(r)
+    yield { type: "suggestions", items: ["Simulate supplier response", "Show my requests"] }
+    return
+  }
   r.status = r.resumeTo ?? "Draft"
   r.parkedOn = undefined
   const cur = r.stages.find((s) => s.status === "parked")
@@ -400,7 +722,7 @@ function nextFor(r: ProcurementRequest) {
   switch (r.status) {
     case "Draft": return ["Submit for approval"]
     case "In approval": return ["Simulate approvals"]
-    case "Procurement review": return ["Send to Legal"]
+    case "Procurement review": return [r.contract?.lane === "Legal" ? "Send to Legal" : "Simulate Procurement sign-off"]
     case "Legal review": return ["Simulate Legal sign-off"]
     case "Out for signature": return ["Simulate signature"]
     default: return ["Show my requests"]
@@ -414,9 +736,17 @@ async function* tracker(signal: AbortSignal): AsyncGenerator<AgentEvent> {
       r.id,
       r.title,
       r.status,
-      r.status === "Parked" ? r.parkedOn ?? "—" : r.status === "PO issued" ? "—" : r.stages.find((s) => s.status === "current")?.owner ?? "—",
+      r.status === "Parked" ? r.parkedOn ?? "—" : r.status === "PO issued" || r.status === "Completed" ? "—" : r.stages.find((s) => s.status === "current")?.owner ?? "—",
       usd(r.amount),
-      r.status === "Parked" ? "Paused" : r.status === "PO issued" ? "Met" : "On track",
+      r.status === "Parked" ? "Paused" : r.status === "PO issued" || r.status === "Completed" ? "Met" : "On track",
+    ]),
+    ...suppliers.map((s) => [
+      s.id,
+      `New supplier — ${s.legalName}`,
+      s.status,
+      s.status === "Active" ? "—" : "Supplier",
+      "—",
+      s.status === "Active" ? "Met" : "On track",
     ]),
     ...seeded.map((s) => [
       s.id,
@@ -427,7 +757,7 @@ async function* tracker(signal: AbortSignal): AsyncGenerator<AgentEvent> {
       s.slaDays === null ? (s.status === "Parked" ? "Paused" : "Met") : s.age > s.slaDays ? "Breached" : s.age === s.slaDays ? "Due today" : "On track",
     ]),
   ]
-  const open = rows.filter((r) => r[2] !== "PO issued").length
+  const open = rows.filter((r) => !["PO issued", "Completed", "Active"].includes(String(r[2]))).length
   const parked = rows.filter((r) => r[2] === "Parked").length
   yield* streamText(
     `You have **${open} open requests**.${parked ? ` ${parked} ${parked > 1 ? "are" : "is"} parked, with the SLA clock paused.` : ""}`,
@@ -486,46 +816,57 @@ async function* auditTrail(r: ProcurementRequest, signal: AbortSignal): AsyncGen
 
 /* ------------------------------------------------------------------ */
 
-export const procurementResponder: AgentResponder = async function* ({ text, attachments, form }, _history, signal) {
-  const q = text.toLowerCase()
+export const procurementResponder: AgentResponder = async function* ({ text, attachments, form, supplier }, _history, signal) {
+  const q = text.toLowerCase().trim()
   await sleep(250, signal)
 
   if (form) return yield* fromForm(form, signal)
+  if (supplier) return yield* fromSupplier(supplier, signal)
   if (attachments.length) return yield* readDocument(attachments[0], signal)
   if (/sample quote/.test(q)) return yield* readDocument(SAMPLE_QUOTE, signal)
+
+  // Front door: explicit workflow choices (chips, picker, slash commands)
+  if (/^\/request-po\b|^start a purchase/.test(q)) return yield* requestForm("purchase", text, signal)
+  if (/^\/request-contract\b|^start a contract/.test(q)) return yield* requestForm("contract", text, signal)
+  if (/^\/new-supplier-request\b|^set up (a )?new supplier|as a new supplier/.test(q)) return yield* supplierForm(text, signal)
+
   if (/my requests|open requests|status of|show requests|workload/.test(q)) return yield* tracker(signal)
-  if (/who (needs to )?approve|approval matrix|approvals? (does|do|for)/.test(q)) return yield* approvalQuestion(text, signal)
+  if (!/^simulate/.test(q) && /who (needs to )?approve|approval matrix|approvals? (does|do|for)/.test(q)) return yield* approvalQuestion(text, signal)
   if (/preferred (contract )?terms/.test(q)) return yield* termsQuestion(signal)
+
+  if (/supplier respon/.test(q)) {
+    const id = text.match(/SR-\d{4}-\d{4}/i)?.[0]?.toUpperCase()
+    const s = suppliers.find((x) => x.id === (id ?? currentSupplierId))
+    if (s) return yield* supplierResponded(s, signal)
+  }
 
   const laptops = q.match(/(\d+)?\s*laptops?/)
   if (laptops) return yield* conversationalForm(Number(laptops[1] ?? 5), signal)
-  if (/^(new request|open (the )?(intake )?form|intake form|raise a request|start a request)/.test(q)) return yield* blankForm(signal)
-  if (/^(i need|we need|buy|purchase|order|renew)/.test(q)) {
-    yield* streamText(
-      "Happy to set that up. Upload the quote, contract or SOW and I'll pre-fill the intake form from it. Or tell me **what** you're buying, **from whom**, roughly **how much**, and **when** you need it.",
-      signal
-    )
-    yield { type: "suggestions", items: ["Use the sample quote", "Open a blank intake form", "I need 5 laptops for new engineers"] }
-    return
-  }
+  if (/^(\/|new request|raise a request|start a request|what can you do|help)/.test(q)) return yield* frontDoor(signal)
+  if (/^open (a |the )?(blank )?(intake |purchase )?form/.test(q)) return yield* requestForm("purchase", text, signal)
 
   const r = find(text)
-  if (!r) {
-    yield* streamText("I can raise a procurement request from a quote or a description, track your requests, and explain approval and contract rules.", signal)
-    yield { type: "suggestions", items: ["Use the sample quote", "I need 5 laptops for new engineers", "Show my requests"] }
-    return
+  if (r) {
+    if (/^resume/.test(q)) return yield* resume(r, signal)
+    if (/park/.test(q)) return yield* park(r, text, signal)
+    if (/submit/.test(q)) return yield* submit(r, signal)
+    if (/audit/.test(q)) return yield* auditTrail(r, signal)
+    if (/approv/.test(q) && r.status === "In approval") return yield* approveAll(r, signal)
+    if (/send to legal/.test(q) && r.status === "Procurement review") return yield* toLegal(r, signal)
+    if (/procurement sign/.test(q) && r.status === "Procurement review") return yield* procurementCleared(r, signal)
+    if (/legal sign/.test(q) && r.status === "Legal review") return yield* legalDone(r, signal)
+    if (/signature|signed/.test(q) && r.status === "Out for signature") return yield* signed(r, signal)
+    if (/PR-\d{4}-\d{4}/i.test(text) || /^(status|where)/.test(q)) {
+      yield* streamText(`**${r.id}** is in **${r.status}**.`, signal)
+      yield snapshot(r)
+      yield { type: "suggestions", items: nextFor(r) }
+      return
+    }
   }
 
-  if (/^resume/.test(q)) return yield* resume(r, signal)
-  if (/park/.test(q)) return yield* park(r, text, signal)
-  if (/submit/.test(q)) return yield* submit(r, signal)
-  if (/audit/.test(q)) return yield* auditTrail(r, signal)
-  if (/approv/.test(q) && r.status === "In approval") return yield* approveAll(r, signal)
-  if (/send to legal/.test(q) && r.status === "Procurement review") return yield* toLegal(r, signal)
-  if (/legal sign/.test(q) && r.status === "Legal review") return yield* legalDone(r, signal)
-  if (/signature|signed/.test(q) && r.status === "Out for signature") return yield* signed(r, signal)
-
-  yield* streamText(`**${r.id}** is in **${r.status}**.`, signal)
-  yield snapshot(r)
-  yield { type: "suggestions", items: nextFor(r) }
+  // Free text: work out which workflow it is and say why
+  const wf = classify(q)
+  if (wf === "supplier") return yield* supplierForm(text, signal, true)
+  if (wf) return yield* requestForm(wf, text, signal, true)
+  return yield* frontDoor(signal, "I'm not sure which workflow that is yet. What do you need?")
 }

@@ -18,6 +18,12 @@ export const approvalMatrix: { upTo: number; band: string; roles: string[] }[] =
 /** Above this amount, 3 competitive quotes or a sole-source justification are required. */
 export const competitiveQuoteThreshold = 25_000
 
+/**
+ * Contracts below this value with no legal-only deviations skip Legal and are
+ * cleared by Procurement (meeting feedback: "skip Legal under ~$25k").
+ */
+export const legalReviewThreshold = 25_000
+
 /** Product groups that always need a contract record (not catalog buys). */
 export const contractCategories = ["IT · SaaS", "Professional services", "Marketing services"]
 
